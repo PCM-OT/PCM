@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TitanSystem 🚀
 // @namespace    http://tampermonkey.net/
-// @version      8.9
+// @version      8.10
 // @description  Otimiza e automatiza o fluxo de trabalho de Ordens de Serviço no sistema Titan, desde a criação até o fechamento.
 // @author       PCM - OTAMERICA
 // @run-at       document-idle
@@ -127,7 +127,7 @@
       '#painel-selecao-ordens .equip-header button{white-space:nowrap}',
       '#painel-planejamento,#painel-equipamentos,#painel-login-titan{font-family:var(--tf-fonte)!important;color:var(--tf-navy)!important;background:#fff!important;border:1px solid var(--tf-borda)!important;border-radius:16px!important;box-shadow:0 6px 24px rgba(31,42,68,.16)!important}',
       '#painel-planejamento *,#painel-equipamentos *,#painel-login-titan *{font-family:var(--tf-fonte)!important}',
-      '#painel-planejamento,#painel-equipamentos{box-sizing:border-box!important;top:48px!important;left:10px!important;width:clamp(340px,32vw,640px)!important;max-height:calc(100vh - 60px)!important;overflow-y:auto!important;overflow-x:hidden!important;padding:16px!important;scrollbar-width:thin}',
+      '#painel-planejamento,#painel-equipamentos{box-sizing:border-box!important;top:48px!important;left:10px!important;width:clamp(320px,25vw,480px)!important;max-height:calc(100vh - 60px)!important;overflow-y:auto!important;overflow-x:hidden!important;padding:16px!important;scrollbar-width:thin}',
       '#painel-login-titan{box-sizing:border-box!important;width:min(320px,calc(100vw - 20px))!important;padding:20px!important}',
       '#painel-planejamento .titanflow-tab-container,#painel-equipamentos .titanflow-tab-container{flex-wrap:nowrap!important;gap:2px!important;padding:4px!important}',
       '#painel-planejamento .titanflow-tab-btn,#painel-equipamentos .titanflow-tab-btn{padding:7px 6px!important;font-size:11.5px!important;min-width:0;overflow:hidden;text-overflow:ellipsis}',
@@ -178,7 +178,7 @@
       '#painel-custom .grupo-equipamento{border-radius:12px!important;border:1px solid #e3e9f2!important;box-shadow:0 1px 4px rgba(31,42,68,.06)!important}',
       '#painel-custom .contador-badge{background:var(--tf-azul)!important;color:#fff!important;border-radius:999px!important}',
       '#painel-custom .total-summary{background:#eef2f8!important;border-radius:12px!important;color:var(--tf-navy)!important}',
-      '#painel-selecao-ordens.tf-painel:not([style*="display: none"]){display:flex!important;flex-direction:row;align-items:stretch;gap:12px;width:clamp(340px,32vw,640px)!important;padding:12px!important;background:#eef2f8!important;border-radius:24px!important}',
+      '#painel-selecao-ordens.tf-painel:not([style*="display: none"]){display:flex!important;flex-direction:row;align-items:stretch;gap:12px;width:clamp(320px,25vw,480px)!important;padding:12px!important;background:#eef2f8!important;border-radius:24px!important}',
       '#painel-selecao-ordens .tf-trilho{flex:0 0 52px;display:flex!important;flex-direction:column;align-items:center;justify-content:flex-start;gap:8px!important;margin:0!important;padding:12px 6px!important;background:linear-gradient(180deg,#1f2a44,#2a3a63);border-radius:20px}',
       '#painel-selecao-ordens .tf-trilho button{flex:none!important;width:40px!important;height:40px!important;padding:0!important;margin:0!important;background:transparent!important;color:#cfd8e3!important;font-size:0!important;border-radius:14px!important;box-shadow:none!important;transform:none!important;filter:none!important;display:flex!important;align-items:center;justify-content:center;position:relative}',
       '#painel-selecao-ordens .tf-trilho button::before{content:attr(data-icone);font-size:18px;line-height:1}',
@@ -520,7 +520,7 @@
           if (ref) fim = ref.getBoundingClientRect().top - 2;
         }
         let topo = 54;
-        if (fim) topo = Math.min(Math.max(Math.round(fim + window.scrollY + 8), 54), Math.max(54, Math.round(window.innerHeight * 0.3)));
+        if (fim) topo = Math.min(Math.max(Math.round(fim + window.scrollY + 8), 54), Math.max(54, Math.round(window.innerHeight * 0.18)));
         const atual = document.documentElement.style.getPropertyValue('--tf-topo');
         if (atual !== topo + 'px') document.documentElement.style.setProperty('--tf-topo', topo + 'px');
       } catch (_e) { /* so aparencia */ }
@@ -6756,11 +6756,39 @@
         localStorage.setItem('titanflow_carga_' + secao, JSON.stringify({ linhas, segundos, em: new Date().toISOString().slice(0, 10) }));
       } catch (_e) { /* sem armazenamento: só perde a estimativa */ }
     }
+    // O TITAN guarda na sessao o ultimo filtro aplicado (por qualquer caminho) e o mostra
+    // pre-selecionado ao reentrar na aba. Ao ENTRAR na lista (navegacao normal, sem busca
+    // enviada agora) com filtro diferente do padrao, repete a chamada do botao nativo
+    // Limpar filtro, uma unica vez. localStorage.titanflow_limpar_ao_entrar = '0' desliga.
+    function _tfLimparFiltroRemanescente(form) {
+      try {
+        if (window.top !== window || localStorage.getItem('titanflow_limpar_ao_entrar') === '0') return false;
+        if (/[?&](op|clean)=/.test(location.search)) return false;
+        const nav = (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || null;
+        if (nav && nav.type !== 'navigate') return false;
+        const aplicou = Number(sessionStorage.getItem('tf_aplicou') || 0);
+        if (aplicou && Date.now() - aplicou < 120000) { sessionStorage.removeItem('tf_aplicou'); return false; }
+        if (sessionStorage.getItem('tf_limpou') === location.href) return false;
+        const status = form.elements.estado_id ? form.elements.estado_id.value : '';
+        const desde = form.elements.fecha_desde && !form.elements.fecha_desde.disabled ? form.elements.fecha_desde.value.trim() : '';
+        const padrao = desde === '' || desde === '01/01/2020';
+        if (status === '' && padrao) return false;
+        const botao = form.elements.bRestaurar;
+        const m = botao && /location\.href\s*=\s*'([^']+)'/.exec(botao.getAttribute('onclick') || '');
+        if (!m) return false;
+        sessionStorage.setItem('tf_limpou', location.href);
+        location.replace(new URL(m[1].replace(/&amp;/g, '&'), location.href).href);
+        return true;
+      } catch (_e) { return false; }
+    }
     function _tfInstalarBuscaRapida() {
       const secao = _tfSecaoAtual();
       if (secao !== 'titan_trabajos_ordenes' && secao !== 'titan_trabajos_pedidos') return;
       const form = document.querySelector('form[name="consulta"]');
       if (!form || document.getElementById('tf-busca-rapida')) return;
+      // Resposta de um filtro enviado pelo usuario (nativo ou do script) nao e reentrada na aba.
+      form.addEventListener('submit', () => { try { sessionStorage.setItem('tf_aplicou', String(Date.now())); } catch (_e) { /* sem sessionStorage */ } }, true);
+      if (_tfLimparFiltroRemanescente(form)) return;
       const presets = _tfPresetsDeBusca(secao);
       const barra = document.createElement('div');
       barra.id = 'tf-busca-rapida';
