@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TitanSystem 🚀
 // @namespace    http://tampermonkey.net/
-// @version      8.4
+// @version      8.6
 // @description  Otimiza e automatiza o fluxo de trabalho de Ordens de Serviço no sistema Titan, desde a criação até o fechamento.
 // @author       PCM - OTAMERICA
 // @run-at       document-idle
@@ -26,7 +26,8 @@
 // @require      https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js
 // @require      https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js
 // ==/UserScript==
-(async function () {
+
+(async function () {
   'use strict';
   history.replaceState(null, '', window.location['href']);
 
@@ -45,6 +46,520 @@
     }
   }
 
+
+  // Tradução visual (espanhol -> português) das janelas de detalhe (show=mr).
+  // Só troca texto exibido; não mexe em campos, valores nem links.
+  const _TF_ROTULOS = {
+    'Orden Nº': 'Ordem Nº', 'Pedido Nº': 'Pedido Nº', 'Estado': 'Situação', 'Prioridad': 'Prioridade', 'Taller': 'Oficina',
+    'Especialidad': 'Especialidade', 'Trabajo [tipo]': 'Trabalho [tipo]', 'Propósito': 'Propósito', 'Fecha': 'Data',
+    'Fecha Requerida': 'Data solicitada', 'Fecha Programación': 'Data de programação', 'Fecha Terminación': 'Data de término',
+    'Fecha Cierre': 'Data de fechamento', 'Emisor': 'Emissor', 'Terminación': 'Término', 'Cierre': 'Fechamento',
+    'Equipo tag': 'Tag do equipamento', 'Nombre': 'Nome', 'Descripción': 'Descrição', 'Plan de trabajo': 'Plano de trabalho',
+    'Terminación [problema]': 'Término [problema]', 'Terminación [causa]': 'Término [causa]', 'Terminación [acción]': 'Término [ação]',
+    'Terminación [recomendación]': 'Término [recomendação]', 'Cantidad de reprogramaciones': 'Reprogramações',
+    'Calificación al cierre': 'Avaliação no fechamento', 'Desde PT Nº': 'A partir do PT Nº', 'Desde TOCICA Nº': 'A partir da TOCICA Nº',
+    'Plan ID': 'ID do plano', 'Fecha Creación': 'Data de criação', 'Trabajo': 'Trabalho', 'Categoría': 'Categoria', 'Clase': 'Classe',
+    'Duración': 'Duração', 'Criticidad': 'Criticidade', 'Horas Hombre': 'Horas-homem', 'Condición': 'Condição',
+    'Alcance del Trabajo': 'Escopo do trabalho', 'Permisos de Trabajos': 'Permissões de trabalho', 'Condiciones Preliminares': 'Condições preliminares',
+    'Alertas y Advertencias': 'Alertas e advertências', 'Procedimiento de Trabajo': 'Procedimento de trabalho',
+    'Herramientas y Equipos Especiales': 'Ferramentas e equipamentos especiais', 'Materiales': 'Materiais', 'Repuestos': 'Peças de reposição',
+    'Información Técnica de Referencia': 'Informação técnica de referência', 'Criterio de Programación': 'Critério de programação',
+    'Programación Comienzo': 'Início da programação', 'Requerido por': 'Solicitado por', 'Recursos': 'Recursos', 'Autor': 'Autor',
+  };
+  const _TF_VALORES = {
+    'Activa': 'Ativa', 'Cerrada': 'Fechada', 'Abierta': 'Aberta', 'Abierto': 'Aberto', 'Terminada': 'Executada', 'Anulada': 'Cancelada',
+    'Mantenimiento Preventivo': 'Manutenção Preventiva', 'Mantenimiento Correctivo': 'Manutenção Corretiva',
+    'Mantenimiento Predictivo': 'Manutenção Preditiva', 'Mantenimiento Detectivo': 'Manutenção Detectiva', 'Mantenimientos Menores': 'Manutenções Menores',
+    'Fuera de Servicio': 'Fora de serviço', 'En Servicio': 'Em serviço', 'Trabajo en Frío': 'Trabalho a frio', 'Trabajo en Caliente': 'Trabalho a quente',
+    'Otros': 'Outros', 'Sin Definir': 'Sem definir', 'Alta': 'Alta', 'Media': 'Média', 'Baja': 'Baixa', 'Excelente': 'Excelente', 'Estación': 'Estação',
+  };
+  const _TF_TITULOS = {
+    '.: ORDEN DE TRABAJO :.': '.: ORDEM DE TRABALHO :.', '.: PEDIDO DE TRABAJO :.': '.: PEDIDO DE TRABALHO :.',
+    '.: PLAN DE MANTENIMIENTO :.': '.: PLANO DE MANUTENÇÃO :.', '.: PLAN DE MANTENIMIENTO PROGRAMADO :.': '.: PLANO DE MANUTENÇÃO PROGRAMADO :.',
+  };
+  function _tfTraduzirTexto(texto) {
+    if (_TF_TITULOS[texto]) return _TF_TITULOS[texto];
+    if (_TF_VALORES[texto]) return _TF_VALORES[texto];
+    let m = /^El día (\d+) del mes, cada (\d+) mes\(es\)$/.exec(texto);
+    if (m) return 'Todo dia ' + m[1] + ' do mês, a cada ' + m[2] + ' mês(es)';
+    m = /^Fechas objetivo hasta (.+):$/.exec(texto);
+    if (m) return 'Datas-alvo até ' + m[1] + ':';
+    m = /^(En Plan|En Equipo): (.+)$/.exec(texto);
+    if (m) return (m[1] === 'En Plan' ? 'No plano' : 'No equipamento') + ': ' + (_TF_VALORES[m[2]] || m[2]);
+    m = /^(\.\s+)?(.+?)(\s*:)(.*)$/.exec(texto);
+    if (m && _TF_ROTULOS[m[2]]) {
+      const resto = m[4].trim();
+      return (m[1] || '') + _TF_ROTULOS[m[2]] + m[3] + (m[4] === '' ? '' : ' ' + (_TF_VALORES[resto] || resto.replace(/Programación original/g, 'Programação original')));
+    }
+    return texto.replace(/Fecha de programación:/g, 'Data de programação:').replace(/Programación original/g, 'Programação original');
+  }
+  function _tfTraduzirJanelaDeDetalhe() {
+    try {
+      if (window.top !== window || localStorage.getItem('titanflow_traduzir') === '0') return;
+      if (new URLSearchParams(location.search).get('show') !== 'mr') return;
+      const alvos = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+      const nos = [];
+      while (alvos.nextNode()) nos.push(alvos.currentNode);
+      nos.forEach((no) => {
+        const original = no.nodeValue;
+        const limpo = original.replace(/ /g, ' ').trim();
+        if (!limpo || !no.parentNode || /^(SCRIPT|STYLE|TEXTAREA|OPTION)$/.test(no.parentNode.nodeName)) return;
+        const novo = _tfTraduzirTexto(limpo);
+        if (novo !== limpo) no.nodeValue = original.replace(limpo, novo);
+      });
+    } catch (erro) {
+      console.error('Falha ao traduzir a janela de detalhe:', erro);
+    }
+  }
+  document.addEventListener('DOMContentLoaded', _tfTraduzirJanelaDeDetalhe);
+  _tfTraduzirJanelaDeDetalhe();
+
+  // Camada visual única do TitanSystem: fonte, cores, bordas e sombras
+  // consistentes em painéis, botões, campos, avisos e janelas.
+  function _tfInstalarEstilo() {
+    if (document.getElementById('tf-estilo')) return;
+    const css = [
+      ':root{--tf-fonte:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;--tf-navy:#1f2a44;--tf-borda:#cfd8e3;--tf-suave:#64748b;--tf-fundo:#f5f8fc;--tf-azul:#2f6fed;--tf-verde:#1f9d55;--tf-sombra:0 2px 10px rgba(31,42,68,.12)}',
+      '#painel-selecao-ordens,#painel-custom,#painel-progresso-massa{font-family:var(--tf-fonte)!important;color:var(--tf-navy)!important;border:1px solid var(--tf-borda)!important;border-radius:16px!important;box-shadow:0 6px 24px rgba(31,42,68,.16)!important;background:#fff!important}',
+      '#painel-selecao-ordens *,#painel-custom *,#painel-progresso-massa *{font-family:var(--tf-fonte)!important}',
+      '#painel-selecao-ordens .equip-header{flex-wrap:wrap!important;gap:6px!important}',
+      '#painel-selecao-ordens .equip-header>div{flex-wrap:wrap!important;row-gap:4px!important}',
+      '#painel-selecao-ordens .equip-header button{white-space:nowrap}',
+      '#painel-planejamento,#painel-equipamentos,#painel-login-titan{font-family:var(--tf-fonte)!important;color:var(--tf-navy)!important;background:#fff!important;border:1px solid var(--tf-borda)!important;border-radius:16px!important;box-shadow:0 6px 24px rgba(31,42,68,.16)!important}',
+      '#painel-planejamento *,#painel-equipamentos *,#painel-login-titan *{font-family:var(--tf-fonte)!important}',
+      '#painel-planejamento,#painel-equipamentos{box-sizing:border-box!important;top:48px!important;left:10px!important;width:clamp(300px,27vw,560px)!important;max-height:calc(100vh - 60px)!important;overflow-y:auto!important;overflow-x:hidden!important;padding:16px!important;scrollbar-width:thin}',
+      '#painel-login-titan{box-sizing:border-box!important;width:min(320px,calc(100vw - 20px))!important;padding:20px!important}',
+      '#painel-planejamento .titanflow-tab-container,#painel-equipamentos .titanflow-tab-container{flex-wrap:nowrap!important;gap:2px!important;padding:4px!important}',
+      '#painel-planejamento .titanflow-tab-btn,#painel-equipamentos .titanflow-tab-btn{padding:7px 6px!important;font-size:11.5px!important;min-width:0;overflow:hidden;text-overflow:ellipsis}',
+      '#painel-planejamento div.titanflow-tab-container{display:grid!important;grid-template-columns:1fr 1fr;border-radius:18px!important}',
+      '#painel-planejamento button.titanflow-tab-btn{overflow:visible!important;text-overflow:clip!important;white-space:normal!important;padding:8px 6px!important;font-size:12px!important}',
+      '#painel-planejamento .titanflow-esp-linha{grid-template-columns:96px 1.9fr .8fr .8fr .8fr!important}',
+      '#painel-planejamento .titanflow-grid,#painel-equipamentos .titanflow-grid{gap:10px 12px!important}',
+      '.titanflow-modal-content,.titanflow-modal-content-marine{box-sizing:border-box!important;max-height:88vh!important;overflow-y:auto!important}',
+      '.titanflow-modal-content-marine{width:min(640px,92vw)!important}',
+      '.eq-arvore-modal{max-height:86vh!important}',
+      '#painel-custom{box-sizing:border-box!important;max-height:calc(100vh - 60px)!important}',
+      '#painel-planejamento h3,#painel-equipamentos h3,#painel-login-titan h3{color:var(--tf-navy)!important;font-weight:700!important;font-size:17px!important}',
+      '#painel-planejamento label,#painel-equipamentos label{color:#5a6b85!important;font-weight:600!important;font-size:12px!important}',
+      '#painel-planejamento input,#painel-planejamento select,#painel-planejamento textarea,#painel-equipamentos input,#painel-equipamentos select,#painel-equipamentos textarea,#painel-login-titan input{border:1px solid var(--tf-borda)!important;border-radius:8px!important;background-color:#fff;color:var(--tf-navy)!important;box-sizing:border-box}',
+      '#painel-planejamento input:focus,#painel-planejamento select:focus,#painel-planejamento textarea:focus,#painel-equipamentos input:focus,#painel-equipamentos select:focus,#painel-equipamentos textarea:focus,#painel-login-titan input:focus{outline:none!important;border-color:var(--tf-azul)!important;box-shadow:0 0 0 3px rgba(47,111,237,.18)!important}',
+      '#painel-planejamento .titanflow-tab-container,#painel-equipamentos .titanflow-tab-container,#painel-equipamentos [class*=tab-container]{display:flex!important;flex-wrap:wrap;gap:6px!important;padding:5px!important;background:#eef2f8;border-radius:999px;margin-bottom:12px!important}',
+      '#painel-planejamento .titanflow-tab-btn,#painel-equipamentos .titanflow-tab-btn{flex:1;background:transparent!important;color:#5a6b85!important;border:none!important;border-radius:999px!important;padding:7px 12px!important;font-weight:600!important;font-size:12px!important;box-shadow:none!important;transform:none!important;cursor:pointer;white-space:nowrap}',
+      '#painel-planejamento .titanflow-tab-btn:hover,#painel-equipamentos .titanflow-tab-btn:hover{background:#fff!important;color:var(--tf-navy)!important}',
+      '#painel-planejamento .titanflow-tab-btn.active,#painel-equipamentos .titanflow-tab-btn.active{background:var(--tf-navy)!important;color:#fff!important;box-shadow:0 2px 8px rgba(31,42,68,.3)!important}',
+      '#painel-equipamentos .titanflow-titulo-secao{color:var(--tf-navy)!important;font-size:14px!important;font-weight:700!important;border-bottom:1px solid #e3e9f2!important}',
+      '#painel-equipamentos .titanflow-titulo-secao button,#painel-planejamento .titanflow-titulo-secao button{border-radius:999px!important;border:1px solid var(--tf-borda)!important;background:#fff!important;color:var(--tf-navy)!important;font-weight:600!important;padding:4px 12px!important;cursor:pointer}',
+      '#painel-planejamento .titanflow-titulo-secao{color:var(--tf-navy)!important;font-size:14px!important;font-weight:700!important;border-bottom:1px solid #e3e9f2!important}',
+      '#painel-planejamento .titanflow-botoes-carregar button,#painel-planejamento #titanflow-limpar-plano-btn,#painel-equipamentos .titanflow-botoes-carregar button{border-radius:999px!important;border:1px solid var(--tf-borda)!important;background:#fff!important;color:var(--tf-navy)!important;font-weight:600!important;box-shadow:0 1px 3px rgba(31,42,68,.08)!important}',
+      '#painel-planejamento .titanflow-botoes-carregar button:hover,#painel-equipamentos .titanflow-botoes-carregar button:hover{border-color:var(--tf-azul)!important;background:#f4f8ff!important}',
+      '#painel-planejamento .titanflow-action-btn,#painel-planejamento .action-btn,#painel-equipamentos .action-btn,#painel-equipamentos .full-width-btn,#painel-login-titan button{border-radius:999px!important;font-weight:700!important}',
+      '#painel-planejamento #config-programacao-fields{background:#f6f8fc!important;border:1px solid #e3e9f2!important;border-radius:12px!important}',
+      '#painel-planejamento .selected-equip-list,#painel-equipamentos .selected-equip-list{border:1px solid #e3e9f2!important;border-radius:10px!important;background:#f6f8fc!important}',
+      '#painel-planejamento .selected-equip-list li,#painel-equipamentos .selected-equip-list li{border-radius:8px!important}',
+      '#titanflow-toggle-planejamento-btn,#titanflow-toggle-equipamentos-btn{border-radius:999px!important;font-family:var(--tf-fonte)!important;padding:7px 16px!important;letter-spacing:.2px}',
+      '.titanflow-modal-overlay,.titanflow-modal-overlay-marine,.eq-arvore-overlay,.titanflow-update-overlay{background:rgba(31,42,68,.55)!important}',
+      '.titanflow-modal-content,.titanflow-modal-content-marine,.eq-arvore-modal,.titanflow-update-card{font-family:var(--tf-fonte)!important;color:var(--tf-navy)!important;border-radius:16px!important;border:1px solid var(--tf-borda)!important;box-shadow:0 18px 48px rgba(31,42,68,.35)!important}',
+      '.titanflow-modal-content h2,.titanflow-modal-content h3,.titanflow-modal-content-marine h3,.eq-arvore-cabecalho h3{color:var(--tf-navy)!important;font-weight:700!important}',
+      '.titanflow-modal-header{border-bottom:1px solid #e3e9f2!important}',
+      '.titanflow-modal-content input,.titanflow-modal-content select,.titanflow-modal-content textarea,.titanflow-modal-content-marine textarea,.eq-arvore-modal input{border:1px solid var(--tf-borda)!important;border-radius:8px!important}',
+      '.titanflow-modal-content button,.titanflow-modal-content-marine button,.eq-arvore-modal button.eq-arvore-ok{border-radius:999px!important;font-weight:700!important}',
+      '.eq-arvore-lista{border-radius:10px!important;border-color:#e3e9f2!important}',
+      '.eq-arvore-linha:hover{background:#eef4ff!important}',
+      '.eq-arvore-toggle{color:var(--tf-azul)!important}',
+      '#painel-custom-header .header-titulo,#painel-custom h2{color:var(--tf-navy)!important;font-weight:700!important}',
+      '#painel-custom .filtro-grupo label{color:#5a6b85!important;font-size:12px!important;font-weight:600!important}',
+      '#painel-custom input,#painel-custom select{border:1px solid var(--tf-borda)!important;border-radius:8px!important;background:#fff!important;color:var(--tf-navy)!important}',
+      '#painel-custom input:focus,#painel-custom select:focus{outline:none!important;border-color:var(--tf-azul)!important;box-shadow:0 0 0 3px rgba(47,111,237,.18)!important}',
+      '#painel-custom .filtro-status-btn{border-radius:999px!important;border:1px solid var(--tf-borda)!important;background:#fff!important;color:var(--tf-navy)!important;font-weight:600!important}',
+      '#painel-custom .filtro-status-btn.selected{background:var(--tf-navy)!important;color:#fff!important;border-color:var(--tf-navy)!important}',
+      '#botao-buscar,#botao-limpar-filtros{border-radius:999px!important;font-weight:700!important;box-shadow:0 2px 6px rgba(31,42,68,.18)!important}',
+      '#botao-buscar{background:var(--tf-azul)!important;color:#fff!important}',
+      '#botao-limpar-filtros{background:#fff!important;color:var(--tf-navy)!important;border:1px solid var(--tf-borda)!important}',
+      '#painel-custom .grupo-equipamento{border-radius:12px!important;border:1px solid #e3e9f2!important;box-shadow:0 1px 4px rgba(31,42,68,.06)!important}',
+      '#painel-custom .contador-badge{background:var(--tf-azul)!important;color:#fff!important;border-radius:999px!important}',
+      '#painel-custom .total-summary{background:#eef2f8!important;border-radius:12px!important;color:var(--tf-navy)!important}',
+      '#painel-selecao-ordens.tf-painel:not([style*="display: none"]){display:flex!important;flex-direction:row;align-items:stretch;gap:12px;width:clamp(300px,27vw,560px)!important;padding:12px!important;background:#eef2f8!important;border-radius:24px!important}',
+      '#painel-selecao-ordens .tf-trilho{flex:0 0 52px;display:flex!important;flex-direction:column;align-items:center;justify-content:flex-start;gap:8px!important;margin:0!important;padding:12px 6px!important;background:linear-gradient(180deg,#1f2a44,#2a3a63);border-radius:20px}',
+      '#painel-selecao-ordens .tf-trilho button{flex:none!important;width:40px!important;height:40px!important;padding:0!important;margin:0!important;background:transparent!important;color:#cfd8e3!important;font-size:0!important;border-radius:14px!important;box-shadow:none!important;transform:none!important;filter:none!important;display:flex!important;align-items:center;justify-content:center;position:relative}',
+      '#painel-selecao-ordens .tf-trilho button::before{content:attr(data-icone);font-size:18px;line-height:1}',
+      '#painel-selecao-ordens .tf-trilho button:hover{background:rgba(255,255,255,.14)!important}',
+      '#painel-selecao-ordens .tf-trilho button.tf-ativa{background:#2f6fed!important;box-shadow:0 6px 14px rgba(47,111,237,.45)!important}',
+      '#painel-selecao-ordens.tf-painel:not([style*="display: none"]){top:var(--tf-topo,54px)!important;left:8px!important;bottom:8px!important;height:auto!important;max-height:none!important;box-sizing:border-box!important}',
+      'button[data-tf-ref]{border:1px solid transparent!important;border-radius:999px!important;font-weight:600!important;letter-spacing:.1px;box-shadow:0 1px 2px rgba(31,42,68,.12)!important;transition:filter .15s,transform .15s,box-shadow .15s!important;text-shadow:none!important}',
+      'button[data-tf-ref]:hover{filter:brightness(1.08);transform:translateY(-1px)!important;box-shadow:0 4px 10px rgba(31,42,68,.18)!important}',
+      'button[data-tf-ref]:active{transform:none!important;filter:brightness(.96)}',
+      'button[data-tf-ref]:disabled{opacity:.55;cursor:not-allowed;filter:none;transform:none!important}',
+      'button[data-tf-ref=primario]{background:#2f6fed!important;color:#fff!important}',
+      'button[data-tf-ref=escuro]{background:#1f2a44!important;color:#fff!important}',
+      'button[data-tf-ref=sucesso]{background:#1f9d55!important;color:#fff!important}',
+      'button[data-tf-ref=perigo]{background:#c9453f!important;color:#fff!important}',
+      'button[data-tf-ref=neutro]{background:#fff!important;color:#1f2a44!important;border-color:#cfd8e3!important}',
+      '#painel-selecao-ordens .titanflow-action-btn{border-radius:14px!important;min-height:64px}',
+      '#painel-selecao-ordens #conteudo-abas h3,#painel-selecao-ordens #conteudo-abas h4,#painel-selecao-ordens #conteudo-abas .section-title{color:var(--tf-navy)!important;font-size:13px!important;font-weight:700!important;letter-spacing:.3px;text-transform:uppercase;margin:14px 0 8px!important}',
+      '#painel-selecao-ordens #conteudo-abas label{color:#5a6b85!important;font-size:12px!important;font-weight:600!important}',
+      '#painel-selecao-ordens #conteudo-abas hr{border:0!important;border-top:1px solid #e3e9f2!important}',
+      '#painel-selecao-ordens #conteudo-abas textarea,#painel-selecao-ordens #conteudo-abas input[type=text],#painel-selecao-ordens #conteudo-abas input[type=number],#painel-selecao-ordens #conteudo-abas input[type=date],#painel-selecao-ordens #conteudo-abas select{border:1px solid var(--tf-borda)!important;border-radius:10px!important;background-color:#fbfcfe!important;color:var(--tf-navy)!important}',
+      '#painel-selecao-ordens #conteudo-abas textarea:focus,#painel-selecao-ordens #conteudo-abas input:focus,#painel-selecao-ordens #conteudo-abas select:focus{outline:none!important;border-color:var(--tf-azul)!important;box-shadow:0 0 0 3px rgba(47,111,237,.16)!important;background:#fff!important}',
+      '::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#c3cddc;border-radius:999px}::-webkit-scrollbar-track{background:transparent}',
+      '#painel-selecao-ordens #tf-btn-planilha,#painel-selecao-ordens #tf-btn-fluxo,#painel-selecao-ordens #btn-os-marine{background:#fff!important;color:#1f2a44!important;border:1px solid #cfd8e3!important;border-radius:999px!important;padding:4px 12px!important;font:600 11.5px var(--tf-fonte)!important;margin:0!important;box-shadow:0 1px 2px rgba(31,42,68,.1)!important;cursor:pointer}',
+      '#painel-selecao-ordens #btn-os-marine{background:#1f2a44!important;color:#fff!important;border-color:#1f2a44!important}',
+      '#painel-selecao-ordens #tf-btn-planilha:hover,#painel-selecao-ordens #tf-btn-fluxo:hover{border-color:#2f6fed!important;background:#f4f8ff!important}',
+      '#painel-selecao-ordens .tf-principal{min-height:0;overflow:hidden}',
+      '#painel-selecao-ordens #conteudo-abas{flex:1 1 auto!important;min-height:0!important;max-height:none!important;overflow-y:auto!important;overflow-x:hidden!important;scrollbar-width:thin}',
+      '#painel-selecao-ordens .tf-principal>div:first-child{flex:none}',
+      '#painel-planejamento,#painel-equipamentos{top:var(--tf-topo,54px)!important;max-height:calc(100vh - var(--tf-topo,54px) - 8px)!important;left:8px!important}',
+      '#painel-login-titan{top:var(--tf-topo,54px)!important;left:8px!important}',
+      'html:before{content:"";position:fixed;top:0;left:0;right:0;height:46px;background:#fff;border-bottom:1px solid var(--tf-borda);box-shadow:0 2px 10px rgba(31,42,68,.08);z-index:9990}',
+      '#titanflow-toggle-ordens-btn,#titanflow-toggle-planejamento-btn,#titanflow-toggle-equipamentos-btn,#botao-parada-emergencia,.botao-nova-interface{top:7px!important}',
+      '#tf-barra{top:5px!important;right:176px!important;left:auto!important;width:auto!important;max-width:calc(100vw - 560px);flex-direction:row!important;align-items:center;gap:6px!important;padding:4px 8px!important;border-radius:999px!important;box-shadow:none!important;border:1px solid var(--tf-borda)!important;overflow-x:auto;scrollbar-width:none}',
+      '#tf-barra .tf-titulo{padding:0 4px!important;white-space:nowrap}',
+      '#tf-barra .tf-btn{width:auto!important;flex:none;white-space:nowrap;padding:5px 12px!important}',
+      '#painel-selecao-ordens .tf-principal{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}',
+      '#painel-selecao-ordens .tf-cabeca small{display:block;font-size:11px;color:var(--tf-suave)}',
+      '#painel-selecao-ordens .tf-cabeca strong{display:block;font-size:22px;line-height:1.15;color:var(--tf-navy)}',
+      '#painel-selecao-ordens .tf-principal>div:nth-child(2){background:#fff;border:1px solid var(--tf-borda);border-radius:14px;padding:6px 10px!important;margin:0!important}',
+      '#painel-selecao-ordens .tf-principal>div:nth-child(2) span{font-size:12px!important;font-weight:600!important;color:var(--tf-navy)!important}',
+      '#painel-selecao-ordens .tf-principal>div:nth-child(2) button{padding:2px 6px!important;font-size:15px!important}',
+      '#painel-selecao-ordens .tf-principal>div:last-child{text-align:center;font-size:11px}',
+      '#painel-selecao-ordens #conteudo-abas{background:#fff!important;border:1px solid var(--tf-borda)!important;border-radius:18px!important;padding:12px!important;box-shadow:0 4px 16px rgba(31,42,68,.08)}',
+      '#painel-selecao-ordens #conteudo-abas div{min-width:0}',
+      '#painel-selecao-ordens #conteudo-abas input[type="text"],#painel-selecao-ordens #conteudo-abas textarea{box-sizing:border-box;max-width:100%}',
+      '#tf-recursos-status{font-size:10.5px;color:var(--tf-suave);margin:2px 0 6px 0;line-height:1.3}',
+      '#painel-selecao-ordens button,#painel-custom button{border-radius:999px!important;transition:filter .15s,transform .1s,box-shadow .15s}',
+      '#painel-selecao-ordens button:hover,#painel-custom button:hover{filter:brightness(1.06);box-shadow:var(--tf-sombra)!important}',
+      '#painel-selecao-ordens button:active,#painel-custom button:active{transform:translateY(1px)}',
+      '#painel-selecao-ordens button[id^="btn-"],#painel-selecao-ordens #conteudo-abas button{border-radius:12px!important}',
+      '#painel-selecao-ordens input,#painel-selecao-ordens textarea,#painel-selecao-ordens select,#painel-custom input,#painel-custom textarea,#painel-custom select{border:1px solid var(--tf-borda)!important;border-radius:10px!important;padding:6px 9px!important;background:var(--tf-fundo)!important;color:var(--tf-navy)!important;transition:box-shadow .15s,border-color .15s}',
+      '#painel-selecao-ordens input:focus,#painel-selecao-ordens textarea:focus,#painel-selecao-ordens select:focus,#painel-custom input:focus,#painel-custom textarea:focus,#painel-custom select:focus{outline:none!important;background:#fff!important;border-color:var(--tf-azul)!important;box-shadow:0 0 0 3px rgba(47,111,237,.18)!important}',
+      '#titanflow-toggle-ordens-btn,#botao-parada-emergencia,.botao-nova-interface{font-family:var(--tf-fonte)!important;border-radius:999px!important;box-shadow:var(--tf-sombra)!important}',
+      '.botao-nova-interface{background:var(--tf-azul)!important;border:none!important;z-index:10001!important}',
+      '#tf-barra{position:fixed;top:56px;right:12px;z-index:10001;display:flex;flex-direction:column;gap:6px;width:176px;padding:10px;background:#fff;border:1px solid var(--tf-borda);border-radius:16px;box-shadow:0 4px 16px rgba(31,42,68,.14);font-family:var(--tf-fonte)}',
+      '#tf-barra .tf-titulo{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:var(--tf-navy);padding:0 4px 4px}',
+      '#tf-barra .tf-titulo:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--tf-verde)}',
+      '#tf-barra .tf-btn{display:flex;align-items:center;gap:7px;width:100%;box-sizing:border-box;text-align:left;background:#fff;color:var(--tf-navy);border:1px solid var(--tf-borda);border-radius:999px;padding:6px 12px;cursor:pointer;font:600 11.5px var(--tf-fonte);box-shadow:0 1px 3px rgba(31,42,68,.08);transition:background .15s,border-color .15s,box-shadow .15s}',
+      '#tf-barra .tf-btn:hover{background:var(--tf-fundo);border-color:var(--tf-azul);box-shadow:0 2px 8px rgba(47,111,237,.2)}',
+      '#tf-barra .tf-btn:active{background:#e8f0fe}',
+      '#tf-busca-rapida{display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:1227px;margin:6px auto;padding:8px 12px;box-sizing:border-box;background:#fff;border:1px solid var(--tf-borda);border-radius:14px;box-shadow:0 2px 10px rgba(31,42,68,.08);font-family:var(--tf-fonte)}',
+      '#tf-busca-rapida .tf-busca-titulo{font-size:12px;font-weight:700;color:var(--tf-navy);margin-right:4px}',
+      '.tf-pilula{border:1px solid var(--tf-borda);background:#fff;color:var(--tf-navy);border-radius:999px;padding:5px 13px;cursor:pointer;font:600 12px var(--tf-fonte);box-shadow:0 1px 3px rgba(31,42,68,.08);transition:background .15s,border-color .15s,box-shadow .15s}',
+      '.tf-pilula:hover{background:#eef4ff;border-color:var(--tf-azul);box-shadow:0 2px 8px rgba(47,111,237,.22)}',
+      '.tf-cartoes{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:12px}',
+      '.tf-cartao{background:var(--tf-fundo);border:1px solid var(--tf-borda);border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:2px}',
+      '.tf-cartao span{font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--tf-suave)}',
+      '.tf-cartao b{font-size:28px;line-height:1.15;color:var(--tf-navy)}',
+      '.tf-cartao small{font-size:11px;color:var(--tf-suave)}',
+      '.tf-cartao-destaque{background:linear-gradient(135deg,#1f2a44,#2f6fed);border:none}',
+      '.tf-cartao-destaque span,.tf-cartao-destaque small{color:rgba(255,255,255,.78)}',
+      '.tf-cartao-destaque b{color:#fff}',
+      '.tf-legenda{margin:0 0 10px 0;font-size:11px;color:var(--tf-suave)}',
+      '.tf-duas{display:grid;grid-template-columns:1fr 1.3fr;gap:12px;margin-bottom:12px}',
+      '.tf-bloco{background:#fff;border:1px solid var(--tf-borda);border-radius:16px;padding:12px 14px;margin-bottom:0}',
+      '.tf-bloco h4{margin:0 0 8px 0;font-size:12px;font-weight:700;color:var(--tf-navy)}',
+      '.tf-bloco table{width:100%;border-collapse:collapse}',
+      '.tf-celula-barra{width:34%}',
+      '.tf-barra-fundo{height:8px;border-radius:999px;background:#e8edf5;overflow:hidden}',
+      '.tf-barra-valor{height:100%;border-radius:999px}',
+      '#tf-busca-rapida,#tf-chips{background:#eef2f8!important;border:none!important;border-radius:16px!important;padding:6px 10px!important;box-shadow:none!important}',
+      '#tf-chips{font-family:var(--tf-fonte)!important}',
+      '#tf-chips button{font-family:var(--tf-fonte)!important;font-weight:600;box-shadow:0 1px 3px rgba(31,42,68,.08);transition:background .15s,box-shadow .15s}',
+      '#tf-chips button:hover{box-shadow:0 2px 8px rgba(47,111,237,.22)}',
+      '#tf-modal{font-family:var(--tf-fonte)!important;background:rgba(31,42,68,.45)!important}',
+      '#tf-modal>div{border:1px solid var(--tf-borda)!important;border-radius:18px!important;box-shadow:0 12px 40px rgba(31,42,68,.3)!important}',
+      '#tf-modal h3{font-weight:700;padding-bottom:10px;border-bottom:1px solid var(--tf-borda);color:var(--tf-navy)!important}',
+      '#tf-modal table{font-size:12px}',
+      '#tf-modal th{background:var(--tf-fundo)!important;color:var(--tf-suave);font-size:10.5px;text-transform:uppercase;letter-spacing:.06em}',
+      '#tf-modal tr:nth-child(even) td{background:#fafbfd}',
+      '#tf-modal button{border-radius:999px!important;transition:filter .15s,box-shadow .15s}',
+      '#tf-modal button:hover{filter:brightness(1.07);box-shadow:var(--tf-sombra)}',
+      '#resultado table tr:hover td{background-color:#eef4ff!important}',
+      '.tf-extra{font-family:var(--tf-fonte);color:var(--tf-suave)!important}',
+      '#painel-selecao-ordens.tf-pedidos #titanflow-botoes-acao button:nth-child(n+3){display:none!important}',
+      '#painel-selecao-ordens.tf-pedidos #conteudo-abas>#contador-ordens~*{display:none!important}',
+      '.tf-ico{display:inline-flex;vertical-align:-.16em;width:1.15em;height:1.15em;margin-right:.3em;flex:none}',
+      '.tf-ico svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}',
+      '.tf-ico:only-child{margin-right:0}',
+      '#painel-selecao-ordens .tf-trilho button::before{content:none!important}',
+      '#painel-selecao-ordens .tf-trilho button .tf-ico{width:20px;height:20px;margin:0}',
+      '#painel-selecao-ordens .tf-trilho button.tf-ativa{color:#fff!important}',
+      '#painel-selecao-ordens #titanflow-botoes-acao button .tf-ico{display:block;margin:0 auto 3px;width:1.3em;height:1.3em}',
+      '#tf-busca-mesano{display:inline-flex;align-items:center;gap:6px}',
+      '#tf-busca-mesano select{max-width:170px;border:1px solid var(--tf-borda);border-radius:999px;padding:4px 8px;font:600 12px var(--tf-fonte);background:#fff;color:var(--tf-navy)}',
+      '/* ---- v8.6 ---- */',
+      '#tf-sel-barra{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:10001;display:flex;align-items:center;gap:8px;padding:6px 8px 6px 14px;background:#fff;border:1px solid var(--tf-borda);border-radius:999px;box-shadow:0 6px 20px rgba(31,42,68,.2);font:600 12px var(--tf-fonte);color:var(--tf-navy)}',
+      '#tf-sel-barra.tf-sel-ativa{border-color:var(--tf-azul);box-shadow:0 0 0 1px rgba(47,111,237,.35),0 6px 20px rgba(47,111,237,.25)}',
+      '#tf-sel-barra #tf-sel-qtd{min-width:96px}',
+      '#tf-sel-barra button,#tf-aviso-falhas button{border:1px solid var(--tf-borda);background:#fff;color:var(--tf-navy);border-radius:999px;padding:5px 12px;font:600 11.5px var(--tf-fonte);cursor:pointer}',
+      '#tf-sel-barra button:hover,#tf-aviso-falhas button:hover{border-color:var(--tf-azul);background:#eef4ff}',
+      'input.tf-sel{margin:0 4px 0 0;vertical-align:middle;cursor:pointer;width:14px;height:14px}',
+      'tr.tf-sel-on{outline:2px solid #2f6fed;outline-offset:-2px;background-image:linear-gradient(rgba(47,111,237,.12),rgba(47,111,237,.12))}',
+      'tr.tf-destaque{animation:tfPisca 2.6s ease-out}',
+      '@keyframes tfPisca{0%,40%{outline:3px solid #f59e0b;background-color:rgba(245,158,11,.35)}100%{outline:3px solid transparent}}',
+      '#tf-buscas-salvas{display:contents}',
+      '#tf-busca-rapida .tf-salvo{border-color:#f59e0b!important}',
+      '#tf-busca-rapida .tf-pilula-novo{border-style:dashed!important}',
+      '#tf-busca-rapida .tf-x{margin-left:4px;padding:0 4px;border-radius:999px;opacity:.7}',
+      '#tf-busca-rapida .tf-x:hover{opacity:1;background:#fde2e2}',
+      '#tf-paleta{position:fixed;inset:0;z-index:100001;background:rgba(15,23,42,.45);display:flex;align-items:flex-start;justify-content:center;padding-top:14vh;font-family:var(--tf-fonte)}',
+      '#tf-paleta .tf-paleta-caixa{width:min(620px,92vw);background:#fff;border:1px solid var(--tf-borda);border-radius:16px;box-shadow:0 24px 60px rgba(15,23,42,.35);overflow:hidden;color:var(--tf-navy)}',
+      '#tf-paleta input{width:100%;box-sizing:border-box;padding:16px 18px;background:#fff;border:0;border-bottom:1px solid var(--tf-borda);color:var(--tf-navy);font:500 15px var(--tf-fonte);outline:none}',
+      '#tf-paleta #tf-paleta-lista{max-height:46vh;overflow-y:auto;padding:6px}',
+      '#tf-paleta .tf-paleta-item{display:flex;justify-content:space-between;align-items:center;padding:9px 12px;border-radius:10px;color:var(--tf-navy);font-size:13.5px;cursor:pointer}',
+      '#tf-paleta .tf-paleta-item small{color:var(--tf-suave);font:600 10px var(--tf-fonte);text-transform:uppercase;letter-spacing:1.2px}',
+      '#tf-paleta .tf-paleta-sel,#tf-paleta .tf-paleta-item:hover{background:#eef4ff;box-shadow:inset 0 0 0 1px #9db8f5}',
+      '#tf-paleta .tf-paleta-vazio{padding:16px;color:var(--tf-suave);text-align:center}',
+      '#tf-paleta .tf-paleta-rodape{padding:8px 14px;border-top:1px solid var(--tf-borda);color:var(--tf-suave);font-size:11px}',
+      '#tf-aviso-falhas{position:fixed;right:16px;bottom:16px;z-index:10002;max-width:360px;padding:12px 14px;background:#fff;border:1px solid #f59e0b;border-radius:14px;box-shadow:0 10px 30px rgba(31,42,68,.25);color:var(--tf-navy);font:500 13px var(--tf-fonte)}',
+      '#tf-aviso-falhas .tf-aviso-botoes{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}',
+      '#tf-aviso-falhas #tf-aviso-refazer{background:#f59e0b;color:#1a1100;border-color:transparent}',
+      '#tf-aviso-falhas #tf-aviso-fechar{margin-left:auto}',
+    ].join('\n');
+    const el = document.createElement('style');
+    el.id = 'tf-estilo';
+    el.textContent = css;
+    (document.head || document.documentElement).appendChild(el);
+  }
+  try { _tfInstalarEstilo(); } catch (_e) { /* a aparência não pode derrubar o script */ }
+
+  // Icones em SVG (tracos, cor da fonte) no lugar dos emojis da interface do
+  // TitanSystem. So troca emojis conhecidos, so dentro dos paineis proprios.
+  const _TF_ICONES = {
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    xcirculo: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
+    selecao: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8 12 3 3 5-6"/>',
+    inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/>',
+    calendario: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    raio: '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
+    relogio: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    busca: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+    prancheta: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>',
+    borracha: '<path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l9.6-9.6a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L13 21"/><path d="M22 21H7M5 11l9 9"/>',
+    usuario: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    atualizar: '<path d="M21 12a9 9 0 0 0-15-6.7L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15 6.7l3-2.7"/><path d="M16 16h5v5"/>',
+    engrenagem: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
+    arvore: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M6 7v10M8 5h4a4 4 0 0 1 4 4v1M8 19h4a4 4 0 0 0 4-4v-1"/>',
+    paleta: '<circle cx="12" cy="12" r="10"/><circle cx="8" cy="10" r="1"/><circle cx="12" cy="7" r="1"/><circle cx="16" cy="10" r="1"/><path d="M12 22c-1.5 0-2-1-2-2 0-2 3-2 3-4"/>',
+    grafico: '<path d="M3 3v18h18"/><path d="M8 17v-5M13 17V8M18 17v-9"/>',
+    alerta: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
+    cadeado: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    aberto: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/>',
+    chave: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3"/>',
+    mapa: '<path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/>',
+    ajuda: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>',
+    alfinete: '<path d="M12 17v5"/><path d="M9 3h6l-1 7 3 3v2H7v-2l3-3z"/>',
+    mais: '<path d="M12 5v14M5 12h14"/>',
+    olho: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    olhoOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A9.7 9.7 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6A17 17 0 0 0 2 12s4 7 10 7c1.7 0 3.2-.4 4.6-1"/>',
+    arquivo: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
+    disquete: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
+    painel: '<rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/>',
+    codigo: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
+    estrela: '<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"/>',
+    predio: '<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 21v-4h6v4M8 7h2M14 7h2M8 11h2M14 11h2"/>',
+    tomada: '<path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/>',
+  };
+  const _TF_EMOJI_ICONE = {
+    '✅': 'check', '✔': 'check', '❌': 'x', '✕': 'x', '🚫': 'xcirculo', '🛑': 'xcirculo', '☑': 'selecao', '📥': 'inbox', '📅': 'calendario',
+    '⚡': 'raio', '🕘': 'relogio', '🔍': 'busca', '📋': 'prancheta', '🧹': 'borracha', '👷': 'usuario', '👤': 'usuario', '🔄': 'atualizar',
+    '⚙': 'engrenagem', '🌳': 'arvore', '🎨': 'paleta', '📊': 'grafico', '⚠': 'alerta', '🔒': 'cadeado', '🔓': 'aberto', '🔑': 'chave',
+    '🗺': 'mapa', '❓': 'ajuda', '📌': 'alfinete', '➕': 'mais', '👁': 'olho', '🙈': 'olhoOff', '📄': 'arquivo', '💾': 'disquete',
+    '🚀': 'painel', '👨‍💻': 'codigo', '★': 'estrela', '🏢': 'predio', '🔌': 'tomada',
+  };
+  const _TF_RE_EMOJI = new RegExp('(' + Object.keys(_TF_EMOJI_ICONE).sort((a, b) => b.length - a.length).join('|') + ')\\uFE0F?', 'g');
+  function _tfIconeSvg(nome) {
+    return '<span class="tf-ico" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">' + (_TF_ICONES[nome] || '') + '</svg></span>';
+  }
+  function _tfTrocarEmojis(raiz) {
+    const andador = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
+    const alvos = [];
+    for (let n = andador.nextNode(); n; n = andador.nextNode()) {
+      const pai = n.parentNode && n.parentNode.nodeName;
+      if (pai === 'TEXTAREA' || pai === 'OPTION' || pai === 'SCRIPT' || pai === 'STYLE' || pai === 'TITLE') continue;
+      _TF_RE_EMOJI.lastIndex = 0;
+      if (_TF_RE_EMOJI.test(n.nodeValue)) alvos.push(n);
+    }
+    alvos.forEach((n) => {
+      const frag = document.createDocumentFragment();
+      const texto = n.nodeValue;
+      let ultimo = 0;
+      _TF_RE_EMOJI.lastIndex = 0;
+      for (let m = _TF_RE_EMOJI.exec(texto); m; m = _TF_RE_EMOJI.exec(texto)) {
+        if (m.index > ultimo) frag.appendChild(document.createTextNode(texto.slice(ultimo, m.index)));
+        const molde = document.createElement('template');
+        molde.innerHTML = _tfIconeSvg(_TF_EMOJI_ICONE[m[1]]);
+        frag.appendChild(molde.content.firstChild);
+        ultimo = m.index + m[0].length;
+      }
+      if (ultimo < texto.length) frag.appendChild(document.createTextNode(texto.slice(ultimo)));
+      n.parentNode.replaceChild(frag, n);
+    });
+  }
+  (function _tfInstalarIcones() {
+    if (window.top !== window) return;
+    const SEL = '#painel-selecao-ordens,#painel-planejamento,#painel-equipamentos,#painel-login-titan,#painel-progresso-massa,#tf-barra,#tf-sel-barra,#tf-aviso-falhas,#tf-busca-rapida,#titanflow-toggle-ordens-btn,#botao-parada-emergencia,.botao-nova-interface,#tf-modal button,#tf-modal h3,#painel-custom button,#painel-custom h2';
+    let agendado = false;
+    function varrer() {
+      agendado = false;
+      try { document.querySelectorAll(SEL).forEach((r) => { if (r.dataset.tfSemIcone !== '1') _tfTrocarEmojis(r); }); } catch (_e) { /* so aparencia */ }
+    }
+    let observador = null;
+    function agendar() {
+      if (agendado) return;
+      agendado = true;
+      // microtarefa: roda antes de a tela ser pintada (nao deixa o emoji aparecer)
+      Promise.resolve().then(() => { varrer(); if (observador) observador.takeRecords(); });
+    }
+    function ligar() {
+      observador = new MutationObserver(agendar);
+      observador.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+      agendar();
+    }
+    if (document.documentElement) ligar(); else document.addEventListener('DOMContentLoaded', ligar);
+  })();
+
+  // Painel lateral no layout de painel moderno: trilho escuro de ícones à
+  // esquerda (as abas de sempre, com os mesmos ids e ações) e cartões à direita.
+  // Só reorganiza o que o painel já criou; nada de lógica é refeito.
+  function _tfReformatarPainel(painel) {
+    try {
+      if (!painel || painel.classList.contains('tf-painel')) return true;
+      const abas = [...painel.children].find((el) => el.querySelector && el.querySelector('#titanflow-btn-selecao'));
+      const conteudo = painel.querySelector('#conteudo-abas');
+      if (!abas || !conteudo) return false;
+      painel.classList.add('tf-painel');
+      if (new URLSearchParams(location.search).get('seccion') === 'titan_trabajos_pedidos') painel.classList.add('tf-pedidos');
+      abas.classList.add('tf-trilho');
+      const principal = document.createElement('div');
+      principal.className = 'tf-principal';
+      const outros = [...painel.children].filter((el) => el !== abas);
+      const perfil = outros[0];
+      const titulo = outros[1];
+      // cabeçalho: legenda pequena + título grande
+      const secao = new URLSearchParams(location.search).get('seccion');
+      const cabeca = document.createElement('div');
+      cabeca.className = 'tf-cabeca';
+      const versao = typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '';
+      cabeca.innerHTML = '<small>TitanSystem' + (versao ? ' · v' + String(versao).replace(/[<>&]/g, '') : '') + '</small><strong>' + (secao === 'titan_trabajos_pedidos' ? 'Pedidos' : 'Ordens') + '</strong>';
+      principal.appendChild(cabeca);
+      // o link do mapa (🗺️) vai para a barra de ícones do perfil; a linha do título some
+      if (titulo && perfil) {
+        const mapa = titulo.querySelector('a');
+        const barraIcones = perfil.querySelector('div');
+        if (mapa && barraIcones) { mapa.style.marginRight = '0'; barraIcones.insertBefore(mapa, barraIcones.firstChild); }
+        titulo.style.display = 'none';
+      }
+      outros.forEach((el) => principal.appendChild(el));
+      painel.appendChild(principal);
+      // ícones e dicas do trilho
+      const icones = { 'titanflow-btn-selecao': '☑', 'titanflow-btn-reprogramacao': '📅', 'titanflow-btn-execucao': '⚡', 'titanflow-btn-pedidos': '📥', 'tf-btn-historico': '🕘' };
+      const marcar = () => {
+        const noConteudo = (id) => !!document.getElementById(id);
+        const ativoId = noConteudo('input-nova-data') ? 'titanflow-btn-reprogramacao' : (noConteudo('ordens-input') ? 'titanflow-btn-selecao' : null);
+        abas.querySelectorAll('button').forEach((b) => b.classList.toggle('tf-ativa', b.id === (ativoId || abas.dataset.tfUltima || 'titanflow-btn-selecao')));
+      };
+      const preparar = () => {
+        abas.querySelectorAll('button').forEach((b) => {
+          if (b.dataset.icone) return;
+          if (icones[b.id]) { b.dataset.icone = icones[b.id]; if (b.id !== 'tf-btn-historico') b.insertAdjacentHTML('afterbegin', _tfIconeSvg(_TF_EMOJI_ICONE[icones[b.id]])); }
+          if (!b.title) b.title = b.textContent.trim();
+          b.addEventListener('click', () => { if (b.id !== 'tf-btn-historico') abas.dataset.tfUltima = b.id; setTimeout(marcar, 60); });
+        });
+        marcar();
+      };
+      preparar();
+      // o botão de Histórico entra no trilho depois que o painel nasce
+      new MutationObserver(preparar).observe(abas, { childList: true });
+      return true;
+    } catch (erro) {
+      console.error('Falha ao reformatar o painel lateral:', erro);
+      return true;
+    }
+  }
+  // Divide a tela: enquanto um painel lateral esta visivel, a pagina do TITAN
+  // e deslocada para a direita (margem esquerda do body) para nao ficar coberta.
+  (function _tfDividirTela() {
+    if (window.top !== window) return;
+    const IDS = ['painel-selecao-ordens', 'painel-planejamento', 'painel-equipamentos', 'painel-login-titan'];
+    let aplicado = -1;
+    // Paleta unica: cada botao de acao ganha uma classe pela cor que o codigo original deu
+    function refinarBotoes() {
+      document.querySelectorAll('#painel-selecao-ordens button,#painel-planejamento button,#painel-equipamentos button,#painel-custom button,#painel-progresso-massa button').forEach((b) => {
+        if (b.dataset.tfRef || b.dataset.tfVisto || b.closest('.tf-trilho') || b.classList.contains('tf-ativa') || /tab-btn|filtro-status|toggle|tf-/.test(b.className + ' ' + b.id)) return;
+        b.dataset.tfVisto = '1';
+        const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/.exec(getComputedStyle(b).backgroundColor);
+        if (!m || (m[4] !== undefined && +m[4] === 0)) return;
+        const r = +m[1], g = +m[2], bl = +m[3];
+        let c = 'neutro';
+        if (r > 200 && g > 150 && bl < 120) c = 'neutro';
+        else if (g > r + 20 && g > bl + 20) c = 'sucesso';
+        else if (r > 200 && g < 130 && bl > 70) c = 'escuro';
+        else if (r > 110 && g < 90 && bl < 90) c = 'perigo';
+        else if (bl > r + 60 && bl > g + 40) c = 'primario';
+        b.dataset.tfRef = c;
+      });
+    }
+    // O painel desce ate abaixo do cabecalho do TITAN (logo e menus), para nao cobrir informacao.
+    // Usa a posicao na pagina (nao na janela): o tamanho do painel nao muda ao rolar.
+    function ajustarTopo() {
+      try {
+        // referencia: o fim do cabecalho do TITAN (nav#site-nav e a faixa Consultar logo depois)
+        const nav = document.getElementById('site-nav');
+        let fim = 0;
+        if (nav) {
+          // o nav tem um vao em branco embaixo: vale o fim do ultimo TEXTO visivel (ate a faixa Consultar)
+          const andador = document.createTreeWalker(nav, NodeFilter.SHOW_TEXT);
+          const faixa = document.createRange();
+          for (let n = andador.nextNode(); n; n = andador.nextNode()) {
+            if (!n.nodeValue.trim()) continue;
+            faixa.selectNodeContents(n);
+            const r = faixa.getBoundingClientRect();
+            if (r.height > 0 && r.width > 0) fim = Math.max(fim, r.bottom);
+          }
+          if (fim) fim += 14;
+        } else {
+          const ref = document.getElementById('tf-busca-rapida') || document.getElementById('filtros') || document.getElementById('resultado');
+          if (ref) fim = ref.getBoundingClientRect().top - 2;
+        }
+        let topo = 54;
+        if (fim) topo = Math.min(Math.max(Math.round(fim + window.scrollY + 8), 54), Math.max(54, Math.round(window.innerHeight * 0.24)));
+        const atual = document.documentElement.style.getPropertyValue('--tf-topo');
+        if (atual !== topo + 'px') document.documentElement.style.setProperty('--tf-topo', topo + 'px');
+      } catch (_e) { /* so aparencia */ }
+    }
+    function atualizar() {
+      try {
+        if (document.hidden) return;
+        ajustarTopo();
+        if (document.body && document.body.style.paddingTop !== '48px') document.body.style.paddingTop = '48px';
+        refinarBotoes();
+        let borda = 0;
+        IDS.forEach((id) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          const cs = getComputedStyle(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden') return;
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.left < 60) borda = Math.max(borda, Math.round(r.right + 12));
+        });
+        // tela estreita: nao divide, para nao esmagar o TITAN
+        if (borda && window.innerWidth - borda < 400) borda = 0;
+        if (borda === aplicado || !document.body) return;
+        aplicado = borda;
+        document.body.style.transition = 'margin-left .2s ease';
+        document.body.style.marginLeft = borda ? borda + 'px' : '';
+      } catch (_e) { /* nunca quebra o script */ }
+    }
+    setInterval(atualizar, 1000);
+    window.addEventListener('resize', atualizar);
+    atualizar();
+  })();
+  (function _tfAguardarPainel() {
+    let tentativas = 0;
+    const t = setInterval(() => {
+      tentativas++;
+      if (_tfReformatarPainel(document.getElementById('painel-selecao-ordens')) || tentativas > 150) clearInterval(t);
+    }, 100);
+  })();
 
   function _0x8dd5d2() {
     try {
@@ -67,7 +582,7 @@
       }
       , _0x5d52c6 = _0x45c366[_0x5888b3] || _0x45c366.info
       , _0x8f1f8e = _0x5888b3 === 'warning' ? 'black' : "white";
-    _0x4dcd44['style'].cssText = "\n        position: fixed;\n        bottom: 20px;\n        right: 20px;\n        background-color: " + _0x5d52c6 + ";\n        color: " + _0x8f1f8e + ";\n        padding: 15px;\n        border-radius: 5px;\n        z-index: 10002;\n        font-size: 16px;\n        box-shadow: 0 4px 8px rgba(0,0,0,0.2);\n        opacity: 0;\n        transition: opacity 0.5s, transform 0.5s;\n        transform: translateX(100%);\n    ", document.body.appendChild(_0x4dcd44), setTimeout(() => {
+    _0x4dcd44['style'].cssText = "\n        position: fixed;\n        bottom: 20px;\n        right: 20px;\n        background-color: " + _0x5d52c6 + ";\n        color: " + _0x8f1f8e + ";\n        padding: 12px 18px;\n        border-radius: 10px;\n        font-family: 'Segoe UI', system-ui, Arial, sans-serif;\n        z-index: 10002;\n        font-size: 14px;\n        box-shadow: 0 8px 24px rgba(15,23,42,0.25);\n        opacity: 0;\n        transition: opacity 0.5s, transform 0.5s;\n        transform: translateX(100%);\n    ", document.body.appendChild(_0x4dcd44), setTimeout(() => {
       _0x4dcd44.style.opacity = '1', _0x4dcd44['style'].transform = "translateX(0)";
     }, 0x64), setTimeout(() => {
       _0x4dcd44['style'].opacity = '0', _0x4dcd44.style.transform = "translateX(100%)", setTimeout(() => document.body.removeChild(_0x4dcd44), 0x1f4);
@@ -454,6 +969,72 @@
 
     // --- INÍCIO DA ETAPA 1 (VERSÃO CORRIGIDA: TABELA 'table_source_personas') ---
 
+    // --- Sincronia dos recursos (técnicos e empresas) com o TITAN ---
+    // O filtro nativo de Ordens traz as listas atuais do sistema nos campos
+    // Recurso (persona_id) e Contratado (empresa_id), com os mesmos ids usados
+    // por recurso_agregar. Sempre que uma tela com esse filtro abre, o cache do
+    // painel é refeito a partir dele e as seleções que não existem mais caem.
+    function _tfLerRecursosDoFiltro() {
+      const ler = (nome) => {
+        const campo = document.querySelector('select[name="' + nome + '"]');
+        if (!campo) return null;
+        return [...campo.options].filter((o) => String(o.value || '').trim() !== '').map((o) => ({ id: String(o.value).trim(), nome: String(o.textContent || '').replace(/ /g, ' ').trim() })).filter((o) => o.nome !== '');
+      };
+      const pessoas = ler('persona_id');
+      const empresas = ler('empresa_id');
+      if ((!pessoas || !pessoas.length) && (!empresas || !empresas.length)) return null;
+      return {
+        tecnicos: (pessoas || []).map((p) => ({ id: p.id, nome: p.nome.includes(',') && p.nome.split(',').length === 2 ? p.nome.split(',')[1].trim() + ' ' + p.nome.split(',')[0].trim() : p.nome })),
+        empresas: empresas || [],
+      };
+    }
+    function _tfSincronizarRecursos() {
+      try {
+        const lidos = _tfLerRecursosDoFiltro();
+        if (!lidos) return null;
+        const mudou = (chave, lista) => {
+          if (!lista.length) return false;
+          const antigo = localStorage.getItem(chave);
+          const novo = JSON.stringify(lista);
+          if (antigo === novo) return false;
+          localStorage.setItem(chave, novo);
+          return true;
+        };
+        const alterou = [mudou('titan_tecnicos_cache', lidos.tecnicos), mudou('titan_empresas_cache', lidos.empresas)].some(Boolean);
+        // seleções salvas que o TITAN não lista mais caem fora
+        let podadas = 0;
+        try {
+          const cfg = JSON.parse(localStorage.getItem('config_tecnicos') || 'null');
+          if (cfg) {
+            [['tecnicos', lidos.tecnicos], ['empresas', lidos.empresas]].forEach(([chave, lista]) => {
+              if (!lista.length || !Array.isArray(cfg[chave])) return;
+              const validos = new Set(lista.map((x) => x.id));
+              const antes = cfg[chave].length;
+              cfg[chave] = cfg[chave].filter((id) => id === '' || validos.has(String(id)));
+              podadas += antes - cfg[chave].length;
+            });
+            if (podadas) localStorage.setItem('config_tecnicos', JSON.stringify(cfg));
+          }
+        } catch (_e) { /* configuração ilegível: o painel a refaz */ }
+        const resumo = { em: new Date().toISOString(), tecnicos: lidos.tecnicos.length, empresas: lidos.empresas.length, alterou, podadas };
+        localStorage.setItem('titan_recursos_sync', JSON.stringify(resumo));
+        return resumo;
+      } catch (erro) {
+        console.error('Falha ao sincronizar recursos com o TITAN:', erro);
+        return null;
+      }
+    }
+    function _tfTextoDaSincronia() {
+      try {
+        const r = JSON.parse(localStorage.getItem('titan_recursos_sync') || 'null');
+        if (!r) return '⚠ Ainda não sincronizado: abra a tela de Ordens para ler as listas do TITAN.';
+        const d = new Date(r.em);
+        const dois = (n) => String(n).padStart(2, '0');
+        return '✔ Sincronizado com o TITAN em ' + dois(d.getDate()) + '/' + dois(d.getMonth() + 1) + ' ' + dois(d.getHours()) + ':' + dois(d.getMinutes()) + ' · ' + r.tecnicos + ' técnicos · ' + r.empresas + ' empresas';
+      } catch (_e) { return ''; }
+    }
+    _tfSincronizarRecursos();
+
     var _0x3c3cfc = JSON.parse(localStorage.getItem('titan_tecnicos_cache') || '[]');
 
     if (_0x3c3cfc.length === 0) {
@@ -493,6 +1074,14 @@
 
     async function _0xAtualizarTecnicosReais() {
         const btn = document.getElementById('btn-update-tecnicos');
+        const sincronia = _tfSincronizarRecursos();
+        if (sincronia) {
+            _0x2786ff('Listas sincronizadas com o TITAN: ' + sincronia.tecnicos + ' técnicos, ' + sincronia.empresas + ' empresas' + (sincronia.podadas ? ' (' + sincronia.podadas + ' seleção(ões) removida(s) por não existirem mais)' : '') + '.', 'success');
+            const estado = document.getElementById('tf-recursos-status');
+            if (estado) estado.textContent = _tfTextoDaSincronia();
+            if (window._tfRenderizarRecursos) window._tfRenderizarRecursos();
+            return;
+        }
         if(btn) { btn.innerHTML = '⏳ Lendo Tabelas...'; btn.disabled = true; }
 
         try {
@@ -615,20 +1204,11 @@
           const _0x142ee2 = document.getElementById('ordens-input');
           _0x142ee2 && (_0x142ee2.value = _0x2b7552.join('\x0a') + '\x0a', _0x142ee2.dispatchEvent(new Event("input"))), _0x2786ff('Ordem\x20' + _0x1429e4 + " adicionada!", "success", 0x7d0);
         }
-        const _0x32b23f = document['querySelectorAll']('#resultado\x20table\x20tr.bgcolor0,\x20#resultado\x20table\x20tr.bgcolor1');
-        _0x32b23f.forEach(_0x9f4685 => {
-          const _0x2bc9de = _0x9f4685.cells[0x0], _0x3f8442 = _0x2bc9de?.['textContent'].trim();
-          if (_0x3f8442 && /^\d+$/ .test(_0x3f8442)) {
-            const _0x1cc5cb = document['createElement']("button");
-            _0x1cc5cb.className = "titanflow-add-btn", _0x1cc5cb.textContent = '+', _0x1cc5cb.title = 'Adicionar\x20OT\x20' + _0x3f8442 + " à lista", _0x1cc5cb.addEventListener("click", _0x15136c => {
-              _0x15136c.stopPropagation(), _0x452f4b(_0x3f8442);
-            }), _0x2bc9de.prepend(_0x1cc5cb);
-          }
-        });
       });
     }
 
     function _0x493e8f() {
+      _tfInstalarFerramentasDeListagem();
       // A página de Equipamentos não compartilha nada do fluxo de Ordens e
       // Planos: lá mostrar_acciones_disponibles tem outra assinatura e as
       // verificações de mão de obra e parte borrador não existem. Por isso
@@ -4098,22 +4678,6 @@
                 _0x2786ff('Seleção limpa.', 'success');
             };
 
-      // --- AÇÃO AO CLICAR (DIRETO, SEM PERGUNTAR) ---
-      _0x14ddf1.onclick = () => {
-          // 1. Zera a lista na memória imediatamente
-          _0x2db1a3.tecnicos = [];
-
-          // 2. Salva a lista vazia no navegador
-          _0x13dd7d();
-
-          // 3. Atualiza a tela para remover os "checks" visuais
-          // (Usa o valor atual do filtro para manter a pesquisa se houver)
-          renderizarListaSimples(inputFiltro.value);
-
-          // 4. Feedback visual rápido e discreto de que foi limpo
-          _0x2786ff('Seleção limpa.', 'success');
-      };
-
       // Adiciona os elementos ao cabeçalho
       _0x480f64.appendChild(_0x106efb); // Título
       _0x480f64.appendChild(_0x14ddf1); // Botão X
@@ -4262,6 +4826,7 @@
 
       // Conecta o botão de atualizar globalmente
       const oldFuncao = window._0xAtualizarTecnicosReais || function(){};
+      window._tfRenderizarRecursos = () => { compPessoas.renderizar(); compEmpresas.renderizar(); };
       window._0xAtualizarTecnicosReais = async function() {
            await oldFuncao();
            compPessoas.renderizar();
@@ -4409,6 +4974,10 @@
 
             // Adiciona o cabeçalho ao painel
             _0xf02b62.appendChild(_0xHeaderPessoas);
+            const _tfEstadoRecursos = document.createElement('div');
+            _tfEstadoRecursos.id = 'tf-recursos-status';
+            _tfEstadoRecursos.textContent = _tfTextoDaSincronia();
+            _0xf02b62.appendChild(_tfEstadoRecursos);
 
             // 4. ADICIONA OS DROPDOWNS (Loop original)
             // _0x2ef9f0 é o array que contém os selects de Pessoa 1, Pessoa 2, etc.
@@ -4443,7 +5012,7 @@
         _0x4d9c32['matches'](':hover') && (_0x4d9c32['style']['transform'] = "translateY(-2px)", _0x4d9c32.style['boxShadow'] = "0 4px 10px rgba(0,0,0,0.25)");
       }), _0x4d9c32.onclick = _0x39b14b;
       const _0xef89ae = document.createElement("label");
-      _0xef89ae.textContent = 'Ordens:\x20(uma\x20ordem\x20por\x20linha):', Object.assign(_0xef89ae.style, {
+      _0xef89ae.textContent = (new URLSearchParams(location.search).get('seccion') === 'titan_trabajos_pedidos') ? 'Pedidos: (um pedido por linha):' : 'Ordens:\x20(uma\x20ordem\x20por\x20linha):', Object.assign(_0xef89ae.style, {
         'display': 'flex'
         , 'justifyContent': 'space-between'
         , 'marginBottom': _0x4458b3 === 'tecnico' ? "8px" : '10px'
@@ -4452,13 +5021,13 @@
         , 'fontWeight': "600"
       });
       const _0x42a92e = document.createElement("span");
-      _0x42a92e['id'] = "live-order-counter", _0x42a92e.textContent = "0 ordens", Object.assign(_0x42a92e['style'], {
+      _0x42a92e['id'] = "live-order-counter", _0x42a92e.textContent = ((new URLSearchParams(location.search).get('seccion') === 'titan_trabajos_pedidos') ? "0 pedidos" : "0 ordens"), Object.assign(_0x42a92e['style'], {
         'color': "#3366ff"
         , 'fontWeight': "normal"
         , 'fontSize': "12px"
       }), _0xef89ae.appendChild(_0x42a92e);
       const _0x43e2ff = document['createElement']("textarea");
-      _0x43e2ff['id'] = "ordens-input", _0x43e2ff.placeholder = "Digite ou cole as ordens aqui...\nEx: 12345", Object.assign(_0x43e2ff.style, {
+      _0x43e2ff['id'] = "ordens-input", _0x43e2ff.placeholder = (new URLSearchParams(location.search).get('seccion') === 'titan_trabajos_pedidos') ? "Digite ou cole os pedidos aqui...\nEx: 12345" : "Digite ou cole as ordens aqui...\nEx: 12345", Object.assign(_0x43e2ff.style, {
         'width': "100%"
         , 'height': _0x4458b3 === "tecnico" ? "60px" : "100px"
         , 'marginBottom': "10px"
@@ -4478,7 +5047,7 @@
           });
         _0x43e2ff.value = _0x599037.join('\x0a');
         const _0x5df5f8 = _0x599037['filter'](_0x1cc4c9 => _0x1cc4c9['trim']() !== '').length;
-        _0x42a92e.textContent = _0x5df5f8 + " ordens";
+        _0x42a92e.textContent = _0x5df5f8 + ((new URLSearchParams(location.search).get('seccion') === 'titan_trabajos_pedidos') ? " pedidos" : " ordens");
       };
       _0x43e2ff['addEventListener']("input", _0x91544c), _0x43e2ff['addEventListener']('paste', _0x5e7b6d => {
         _0x5e7b6d.preventDefault();
@@ -4857,6 +5426,7 @@
       const _0x321ebd = _0x3f3126.querySelectorAll("tr.bgcolor0, tr.bgcolor1, tr.bgcolorOn")
         , _0x463571 = [];
       _0x321ebd.forEach(_0x69cb9b => {
+        if (_0x69cb9b.style.display === 'none') return;
         const _0x18eb65 = _0x69cb9b.cells[0x0];
         if (_0x18eb65) {
           const _0x18c060 = (_0x18eb65['textContent'] || '').replace('+', '').trim();
@@ -4902,7 +5472,7 @@
     }
 
     function _0x5f5540() {
-      _0x2029e5 && (_0x2029e5.textContent = "Ordens salvas: " + _0x2b7552.length);
+      _0x2029e5 && (_0x2029e5.textContent = ((new URLSearchParams(location.search).get('seccion') === 'titan_trabajos_pedidos') ? "Pedidos salvos: " : "Ordens salvas: ") + _0x2b7552.length);
     }
 
     function _0x56ca07() {
@@ -5267,6 +5837,1011 @@
       document.getElementById('tf-fluxo-ate').addEventListener('change', invalidar);
       return promessa;
     }
+    function _tfSecaoAtual() {
+      return new URLSearchParams(location.search).get('seccion') || '';
+    }
+    function _tfTextoDaCelula(celula) {
+      if (!celula.firstElementChild) return (celula.textContent || '').replace(/\s+/g, ' ').trim();
+      const copia = celula.cloneNode(true);
+      copia.querySelectorAll('button, script, div.tf-extra, span[style*="display: none"]').forEach((x) => x.remove());
+      const texto = (copia.textContent || '').replace(/\s+/g, ' ').trim();
+      if (texto) return texto;
+      const img = celula.querySelector('img[title]');
+      return img ? (img.getAttribute('title') || '').trim() : '';
+    }
+    function _tfDataBr(texto) {
+      const m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(String(texto || '').trim());
+      if (!m) return null;
+      const ano = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+      return new Date(ano, Number(m[2]) - 1, Number(m[1]));
+    }
+    function _tfHoraEmMinutos(texto) {
+      const m = /^(\d{1,3}):(\d{2})$/.exec(String(texto || '').trim());
+      return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+    }
+    // Linha da listagem com leitura preguiçosa: em listas de dezenas de milhares
+    // de linhas, cada ferramenta só paga pelos campos que realmente usa.
+    class _TfLinha {
+      constructor(tr) { this.tr = tr; this._m = {}; }
+      _memo(chave, calcular) { return chave in this._m ? this._m[chave] : (this._m[chave] = calcular()); }
+      get celulas() {
+        return this._memo('celulas', () => {
+          const tr = this.tr;
+          const lidas = [];
+          let todas = null;
+          return new Proxy([], {
+            get: (_alvo, chave) => {
+              if (typeof chave === 'string' && /^\d+$/.test(chave)) {
+                const i = Number(chave);
+                if (!(i in lidas)) lidas[i] = tr.cells[i] ? _tfTextoDaCelula(tr.cells[i]) : undefined;
+                return lidas[i];
+              }
+              if (chave === 'length') return tr.cells.length;
+              if (!todas) todas = [...tr.cells].map((c, i) => (i in lidas ? lidas[i] : _tfTextoDaCelula(c)));
+              const v = todas[chave];
+              return typeof v === 'function' ? v.bind(todas) : v;
+            },
+          });
+        });
+      }
+      get _ultima() { return this.tr.cells[this.tr.cells.length - 1]; }
+      get idInterno() {
+        return this._memo('id', () => {
+          const link = this._ultima.querySelector('a[onclick]');
+          const m = /\(this,\s*'?(\d+)/.exec(this.tr.getAttribute('onclick') || '') || (link ? /id_reg=(\d+)/.exec(link.getAttribute('onclick') || '') : null);
+          return m ? m[1] : '';
+        });
+      }
+      get tipoTrabalho() { return this._memo('tipo', () => { const e = this._ultima.querySelector('span[id$="tt"]'); return e ? e.textContent.trim() : ''; }); }
+      get oficina() { return this._memo('oficina', () => { const e = this._ultima.querySelector('span[id$="taller"]'); return e ? e.textContent.trim() : ''; }); }
+      get cor() { return this._memo('cor', () => { const m = /background:\s*(#[0-9a-fA-F]{3,6})/.exec(this.tr.cells[0].getAttribute('style') || ''); return m ? m[1].toLowerCase() : ''; }); }
+      get status() { return this._memo('status', () => { const i = this.tr.cells[1] ? this.tr.cells[1].querySelector('img[title]') : null; return i ? (i.getAttribute('title') || '').trim() : ''; }); }
+    }
+    let _tfLeituraRecente = null;
+    function _tfLerListagem() {
+      const resultado = document.getElementById('resultado');
+      if (!resultado) return null;
+      // Listas com dezenas de milhares de linhas: as várias ferramentas que abrem
+      // juntas (cores, filtro rápido, painéis) reaproveitam a mesma leitura.
+      const agora = Date.now();
+      const total = resultado.getElementsByTagName('tr').length;
+      if (_tfLeituraRecente && agora - _tfLeituraRecente.em < 3000 && _tfLeituraRecente.total === total && _tfLeituraRecente.resultado === resultado) return _tfLeituraRecente.dados;
+      const dados = _tfLerListagemBruta(resultado);
+      _tfLeituraRecente = { em: Date.now(), total, resultado, dados };
+      return dados;
+    }
+    function _tfLerListagemBruta(resultado) {
+      const linhasDom = [...resultado.querySelectorAll('table tr')].filter((tr) => tr.cells && tr.cells.length > 1);
+      if (!linhasDom.length) return { cabecalhos: [], colunas: [], linhas: [] };
+      const totalCelulas = linhasDom[0].cells.length;
+      let cabecalhos = [...document.querySelectorAll('td.col_nombre')].map((td) => (td.textContent || '').replace(/\s+/g, ' ').trim());
+      while (cabecalhos.length > totalCelulas && cabecalhos[0] === '') cabecalhos.shift();
+      if (cabecalhos.length !== totalCelulas) cabecalhos = Array.from({ length: totalCelulas }, (_x, i) => 'col' + (i + 1));
+      cabecalhos = cabecalhos.map((h, i) => (h === '' && i === 1 ? 'E' : h));
+      const colunas = cabecalhos.map((h, i) => (h !== '' ? i : -1)).filter((i) => i >= 0);
+      const linhas = linhasDom.map((tr) => new _TfLinha(tr));
+      return { cabecalhos, colunas, linhas };
+    }
+    function _tfIndiceDaColuna(dados, comeco) {
+      return dados.cabecalhos.findIndex((h) => _tfNormalizar(h).startsWith(comeco));
+    }
+    function _tfBaixarCsv(nomeArquivo, tabela) {
+      const csv = tabela.map((l) => l.map((v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(';')).join('\r\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+      a.download = nomeArquivo;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+    const _tfEnriquecidos = new Map();
+    let _tfEnriquecendo = false;
+    function _tfExtrairPopup(html) {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      doc.querySelectorAll('br,p,tr,div,td,li').forEach((el) => el.insertAdjacentText('beforebegin', '\n'));
+      const texto = (doc.body ? doc.body.textContent : '').replace(/ /g, ' ').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n');
+      const pega = (re) => {
+        const m = re.exec(texto);
+        return m ? m[1].trim() : '';
+      };
+      const planoBloco = /Plan de trabajo:\s*\n?([^\n]*(?:\n[^\n]*)?)/.exec(texto);
+      const planoId = planoBloco ? /ID:\s*([A-Za-z0-9-]+)/.exec(planoBloco[1]) : null;
+      const justificativas = texto.split('\n').map((l) => l.trim()).filter((l) => l.charAt(0) === '»' && l.length > 1);
+      const ultima = justificativas.length ? justificativas[justificativas.length - 1].replace(/^»\s*/, '') : '';
+      return {
+        ptOrigem: pega(/Desde PT N[^:\n]*:\s*(\d+)/),
+        tocica: pega(/Desde TOCICA N[^:\n]*:\s*(\d+)/),
+        estado: pega(/Estado:\s*([^\n]+)/),
+        proposito: pega(/Prop.sito:[ \t]*([^\n]*)/).replace(/^(Fecha|Solicitante|Emisor|Taller|Prioridad|Descripci.n|Plan de trabajo)\b[^:\n]*:.*$/, ''),
+        solicitante: pega(/Solicitante:\s*([^\n]+)/),
+        emissor: pega(/Emisor:\s*([^\n]+)/),
+        plano: planoId ? planoId[1] : '',
+        reprogramacoes: pega(/Cantidad de reprogramaciones:\s*(\d+)/),
+        ultimaJustificativa: ultima,
+      };
+    }
+    async function _tfBuscarPopup(secao, idInterno) {
+      const url = 'admin.php?SESID=' + encodeURIComponent(_0x2012f5()) + '&show=mr&seccion=' + secao + '&id_reg=' + encodeURIComponent(idInterno);
+      const resp = await fetch(url, { credentials: 'include' });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      return _tfExtrairPopup(new TextDecoder('windows-1252').decode(await resp.arrayBuffer()));
+    }
+    function _tfTextoEnriquecido(secao, d) {
+      const partes = [];
+      if (secao === 'titan_trabajos_ordenes') {
+        if (d.ptOrigem) partes.push('PT ' + d.ptOrigem);
+        if (d.tocica) partes.push('TOCICA ' + d.tocica);
+        if (d.estado) partes.push(_tfTraduzirTexto(d.estado));
+        if (d.plano) partes.push('Plano ' + d.plano);
+        if (d.reprogramacoes && d.reprogramacoes !== '0') partes.push('Reprog. ' + d.reprogramacoes + (d.ultimaJustificativa ? ' (' + d.ultimaJustificativa + ')' : ''));
+        if (d.proposito) partes.push('Prop.: ' + d.proposito);
+        if (d.solicitante) partes.push('Solic.: ' + d.solicitante);
+        if (d.emissor) partes.push('Emissor: ' + d.emissor);
+      } else {
+        if (d.tocica) partes.push('TOCICA ' + d.tocica);
+        if (d.proposito) partes.push('Prop.: ' + d.proposito);
+        if (d.solicitante) partes.push('Solic.: ' + d.solicitante);
+      }
+      return partes.join(' · ');
+    }
+    function _tfPintarEnriquecido(secao, linha, dados) {
+      const iDesc = _tfIndiceDaColuna(dados, 'descri');
+      const celula = linha.tr.cells[iDesc >= 0 ? iDesc : 0];
+      let caixa = celula.querySelector('div.tf-extra');
+      if (!caixa) {
+        caixa = document.createElement('div');
+        caixa.className = 'tf-extra';
+        caixa.style.cssText = 'font-size:10px;color:#666;margin-top:2px';
+        celula.appendChild(caixa);
+      }
+      const d = _tfEnriquecidos.get(secao + ':' + linha.idInterno);
+      caixa.textContent = d && !d.erro ? _tfTextoEnriquecido(secao, d) : '(sem dados)';
+    }
+    async function _tfEnriquecerLista() {
+      const secao = _tfSecaoAtual();
+      if (secao !== 'titan_trabajos_ordenes' && secao !== 'titan_trabajos_pedidos') return;
+      if (_tfEnriquecendo) return;
+      const dados = _tfLerListagem();
+      const alvo = dados ? dados.linhas.filter((l) => l.tr.style.display !== 'none' && l.idInterno) : [];
+      if (!alvo.length) {
+        _0x2786ff('Nenhuma linha na tela. Aplique o filtro da busca primeiro.', 'warning');
+        return;
+      }
+      if (alvo.length > 400) {
+        _0x2786ff(alvo.length + ' linhas: aplique um filtro rápido ou da busca (máximo 400).', 'warning');
+        return;
+      }
+      _tfEnriquecendo = true;
+      const botao = document.getElementById('tf-btn-enriquecer');
+      let feitos = 0;
+      let falhas = 0;
+      const fila = alvo.slice();
+      const rotulo = botao ? botao.textContent : '';
+      const trabalhador = async () => {
+        while (fila.length) {
+          const linha = fila.shift();
+          const chave = secao + ':' + linha.idInterno;
+          if (!_tfEnriquecidos.has(chave) || _tfEnriquecidos.get(chave).erro) {
+            try {
+              _tfEnriquecidos.set(chave, await _tfBuscarPopup(secao, linha.idInterno));
+            } catch (erro) {
+              console.error('Falha ao ler o registro ' + linha.idInterno + ':', erro);
+              _tfEnriquecidos.set(chave, { erro: String(erro) });
+              falhas++;
+            }
+          }
+          _tfPintarEnriquecido(secao, linha, dados);
+          feitos++;
+          if (botao) botao.textContent = '⏳ ' + feitos + '/' + alvo.length;
+        }
+      };
+      try {
+        await Promise.all([trabalhador(), trabalhador(), trabalhador()]);
+      } finally {
+        _tfEnriquecendo = false;
+        if (botao) botao.textContent = rotulo;
+      }
+      _0x2786ff('➕ ' + (alvo.length - falhas) + ' registro(s) enriquecido(s)' + (falhas ? ', ' + falhas + ' sem dados' : '') + '.', falhas ? 'warning' : 'success');
+    }
+    function _tfColunasEnriquecidas(secao) {
+      if (secao === 'titan_trabajos_ordenes') {
+        return [['pt_origem', 'ptOrigem'], ['tocica', 'tocica'], ['estado_detalhe', 'estado'], ['solicitante', 'solicitante'], ['emissor', 'emissor'], ['plano', 'plano'], ['reprogramacoes', 'reprogramacoes'], ['ultima_justificativa', 'ultimaJustificativa'], ['proposito', 'proposito']];
+      }
+      return [['tocica', 'tocica'], ['solicitante', 'solicitante'], ['proposito', 'proposito']];
+    }
+    function _tfExportarListagem() {
+      const dados = _tfLerListagem();
+      if (!dados || !dados.linhas.length) {
+        _0x2786ff('Nenhuma linha na tela. Aplique o filtro da busca primeiro.', 'warning');
+        return;
+      }
+      const secao = _tfSecaoAtual();
+      const visiveis = dados.linhas.filter((l) => l.tr.style.display !== 'none');
+      const ordemOuPedido = secao === 'titan_trabajos_ordenes' || secao === 'titan_trabajos_pedidos';
+      const cabecalho = dados.colunas.map((i) => dados.cabecalhos[i]);
+      if (secao === 'titan_trabajos_pedidos') cabecalho.push('Trabalho [tipo]', 'Oficina');
+      const comIdInterno = secao === 'titan_planes_de_mantenimiento' || secao === 'titan_planes_programacion' || secao === 'titan_equipos';
+      if (comIdInterno) cabecalho.push('id_interno');
+      if (ordemOuPedido) cabecalho.push('cor_numero');
+      const extras = ordemOuPedido && visiveis.some((l) => _tfEnriquecidos.has(secao + ':' + l.idInterno)) ? _tfColunasEnriquecidas(secao) : [];
+      extras.forEach((e) => cabecalho.push(e[0]));
+      const tabela = [cabecalho].concat(visiveis.map((l) => {
+        const linha = dados.colunas.map((i) => l.celulas[i]);
+        if (secao === 'titan_trabajos_pedidos') linha.push(l.tipoTrabalho, l.oficina);
+        if (comIdInterno) linha.push(l.idInterno);
+        if (ordemOuPedido) linha.push(l.cor);
+        const d = _tfEnriquecidos.get(secao + ':' + l.idInterno);
+        extras.forEach((e) => linha.push(d && !d.erro ? d[e[1]] : ''));
+        return linha;
+      }));
+      const nome = 'titansystem-' + secao.replace('titan_', '') + '-' + new Date().toISOString().slice(0, 10) + '.csv';
+      _tfBaixarCsv(nome, tabela);
+      _0x2786ff('⬇ ' + visiveis.length + ' linha(s) exportada(s) para ' + nome + '.', 'success');
+    }
+    function _tfDefinirChips(secao, dados) {
+      const hoje = new Date();
+      hoje.setHours(0, 0, 0, 0);
+      const iSolicitada = _tfIndiceDaColuna(dados, 'solicitada');
+      const iProg = _tfIndiceDaColuna(dados, 'prog');
+      const iOt = _tfIndiceDaColuna(dados, 'ot n');
+      const solicitadaVencida = (l) => {
+        const d = iSolicitada >= 0 ? _tfDataBr(l.celulas[iSolicitada]) : null;
+        return !!d && d < hoje;
+      };
+      const abertaOuAtiva = (l) => /^(aberta|aberto|ativas?)\b/i.test(l.status);
+      if (secao === 'titan_trabajos_ordenes') {
+        return [
+          { id: 'vencidas', texto: 'Solicitada vencida', dica: 'Abertas ou ativas com data solicitada anterior a hoje', testa: (l) => abertaOuAtiva(l) && solicitadaVencida(l) },
+          { id: 'fechar', texto: 'Executadas (a fechar)', dica: 'Executadas, esperando o fechamento', testa: (l) => /^executada/i.test(l.status) },
+          { id: 'recusadas', texto: 'Recusadas', dica: 'Ativas que foram recusadas', testa: (l) => /\[recusada\]/i.test(l.status) },
+          { id: 'reprogramadas', texto: 'Reprogramadas', dica: 'Ativas reprogramadas ao menos uma vez', testa: (l) => /\[reprogramada\]/i.test(l.status) },
+          { id: 'adiadas', texto: 'Adiadas', dica: 'Abertas adiadas', testa: (l) => /\[adiada\]/i.test(l.status) },
+          { id: 'sem-prog', texto: 'Sem programação', dica: 'Abertas ou ativas sem data de programação', testa: (l) => abertaOuAtiva(l) && iProg >= 0 && l.celulas[iProg] === '' },
+        ];
+      }
+      return [
+        { id: 'vencidos', texto: 'Solicitado vencido', dica: 'Data solicitada anterior a hoje', testa: solicitadaVencida },
+        { id: 'cinco-dias', texto: 'Mais de 5 dias sem atender', dica: 'Pedidos abertos há mais de cinco dias', testa: (l) => /cinco/i.test(l.status) },
+        { id: 'sem-ordem', texto: 'Sem ordem', dica: 'Pedidos que ainda nao viraram ordem', testa: (l) => iOt >= 0 && l.celulas[iOt] === '' },
+      ];
+    }
+    function _tfInstalarChips() {
+      const secao = _tfSecaoAtual();
+      if (secao !== 'titan_trabajos_ordenes' && secao !== 'titan_trabajos_pedidos') return;
+      if (document.getElementById('tf-chips')) return;
+      const dados = _tfLerListagem();
+      const cabecalhoTabela = document.querySelector('td.col_nombre');
+      const tabelaCabecalho = cabecalhoTabela ? cabecalhoTabela.closest('table') : null;
+      if (!dados || !dados.linhas.length || !tabelaCabecalho) return;
+      const chips = _tfDefinirChips(secao, dados);
+      const barra = document.createElement('div');
+      barra.id = 'tf-chips';
+      barra.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px auto;width:1227px;font:12px Arial,sans-serif';
+      let ativo = null;
+      let escondeuLinhas = false;
+      const contador = document.createElement('span');
+      contador.id = 'tf-chips-contador';
+      contador.style.cssText = 'margin-left:auto;color:#555';
+      const botoes = new Map();
+      const aplicar = (rolarAoTopo = true) => {
+        const chip = chips.find((c) => c.id === ativo);
+        let visiveis = dados.linhas.length;
+        if (chip || escondeuLinhas) {
+          visiveis = 0;
+          dados.linhas.forEach((l) => {
+            const mostrar = !chip || chip.testa(l);
+            l.tr.style.display = mostrar ? '' : 'none';
+            if (mostrar) visiveis++;
+          });
+          escondeuLinhas = !!chip;
+        }
+        botoes.forEach((b, id) => {
+          b.style.background = id === ativo ? '#2f6fed' : '#fff';
+          b.style.color = id === ativo ? '#fff' : '#1f2a44';
+        });
+        contador.textContent = chip ? 'Mostrando ' + visiveis + ' de ' + dados.linhas.length + ' linhas' : dados.linhas.length + ' linhas';
+        const area = document.getElementById('resultado');
+        if (area && rolarAoTopo) area.scrollTop = 0;
+      };
+      const rotulo = document.createElement('span');
+      rotulo.textContent = 'Filtro rápido:';
+      rotulo.style.cssText = 'font-weight:bold;color:#333';
+      barra.appendChild(rotulo);
+      chips.forEach((chip) => {
+        const total = dados.linhas.filter((l) => chip.testa(l)).length;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.id = 'tf-chip-' + chip.id;
+        b.title = chip.dica;
+        b.textContent = chip.texto + ' (' + total + ')';
+        b.style.cssText = 'border:1px solid #cfd8e3;border-radius:999px;padding:4px 13px;cursor:pointer;font-size:12px;color:#1f2a44';
+        b.onclick = (ev) => {
+          ev.preventDefault();
+          ativo = ativo === chip.id ? null : chip.id;
+          aplicar();
+        };
+        botoes.set(chip.id, b);
+        barra.appendChild(b);
+      });
+      barra.appendChild(contador);
+      tabelaCabecalho.parentNode.insertBefore(barra, tabelaCabecalho);
+      aplicar(false);
+    }
+    function _tfAuditarPlanos() {
+      const dados = _tfLerListagem();
+      if (!dados || !dados.linhas.length) {
+        _0x2786ff('Nenhum plano na tela. Aplique o filtro (por exemplo, ID = TOIL-MNT-) e tente de novo.', 'warning');
+        return;
+      }
+      const iId = _tfIndiceDaColuna(dados, 'id');
+      const iNome = _tfIndiceDaColuna(dados, 'nome');
+      const iRec = _tfIndiceDaColuna(dados, 'rec');
+      const iHht = _tfIndiceDaColuna(dados, 'hht');
+      const iPlano = _tfIndiceDaColuna(dados, 'dur. plano');
+      const iTarefas = _tfIndiceDaColuna(dados, 'dur. tarefas');
+      if ([iId, iNome, iRec, iHht, iPlano, iTarefas].some((i) => i < 0)) {
+        _0x2786ff('Não reconheci as colunas desta lista de planos. Nada foi conferido.', 'error');
+        return;
+      }
+      const achados = [];
+      dados.linhas.forEach((l) => {
+        const durPlano = _tfHoraEmMinutos(l.celulas[iPlano]);
+        const durTarefas = _tfHoraEmMinutos(l.celulas[iTarefas]);
+        const rec = Number(String(l.celulas[iRec]).replace(',', '.'));
+        const hht = Number(String(l.celulas[iHht]).replace(',', '.'));
+        const problemas = [];
+        if (durTarefas === 0) problemas.push('Sem tarefas (duração das tarefas 00:00)');
+        else if (durPlano !== null && durTarefas !== null && durPlano !== durTarefas) problemas.push('Duração do plano diferente da soma das tarefas');
+        if (durPlano !== null && !Number.isNaN(rec) && !Number.isNaN(hht) && Math.abs(hht * 60 - rec * durPlano) > 1) problemas.push('HHT diferente de recursos x duração do plano');
+        if (problemas.length) achados.push({ id: l.celulas[iId], nome: l.celulas[iNome], rec: l.celulas[iRec], hht: l.celulas[iHht], plano: l.celulas[iPlano], tarefas: l.celulas[iTarefas], problemas });
+      });
+      const contar = (re) => achados.filter((a) => a.problemas.some((p) => re.test(p))).length;
+      let html = '<p id="tf-auditoria-resumo" style="margin:0 0 8px 0"><b>' + dados.linhas.length + '</b> plano(s) na tela: <b>' + achados.length + '</b> com algum problema.</p>'
+        + '<ul style="margin:0 0 10px 18px;padding:0">'
+        + '<li>Duração do plano diferente da soma das tarefas: <b>' + contar(/diferente da soma/) + '</b></li>'
+        + '<li>Sem tarefas: <b>' + contar(/^Sem tarefas/) + '</b></li>'
+        + '<li>HHT diferente de recursos x duração: <b>' + contar(/^HHT/) + '</b></li></ul>';
+      if (achados.length) {
+        html += '<table id="tf-auditoria-tabela" style="width:100%;border-collapse:collapse;font-size:12px"><tr style="background:#f2f3f5"><th style="text-align:left;padding:4px">ID</th><th style="text-align:left;padding:4px">Nome</th><th style="padding:4px">Rec.</th><th style="padding:4px">HHT</th><th style="padding:4px">Dur. plano</th><th style="padding:4px">Dur. tarefas</th><th style="text-align:left;padding:4px">Problema</th></tr>'
+          + achados.map((a) => '<tr style="border-bottom:1px solid #eee"><td style="padding:4px;white-space:nowrap;font-weight:bold">' + _tfEscapar(a.id) + '</td><td style="padding:4px">' + _tfEscapar(a.nome) + '</td><td style="padding:4px;text-align:center">' + _tfEscapar(a.rec)
+            + '</td><td style="padding:4px;text-align:center">' + _tfEscapar(a.hht) + '</td><td style="padding:4px;text-align:center">' + _tfEscapar(a.plano) + '</td><td style="padding:4px;text-align:center;color:#c00">' + _tfEscapar(a.tarefas)
+            + '</td><td style="padding:4px">' + _tfEscapar(a.problemas.join('; ')) + '</td></tr>').join('') + '</table>';
+      }
+      _tfModal('🔍 Conferência dos planos de manutenção', html, [
+        { id: 'tf-auditoria-fechar', texto: 'Fechar', valor: null },
+        { id: 'tf-auditoria-csv', texto: 'Exportar CSV', cor: '#3366ff', acao: () => {
+          _tfBaixarCsv('titansystem-conferencia-planos-' + new Date().toISOString().slice(0, 10) + '.csv',
+            [['ID', 'Nome', 'Rec.', 'HHT', 'Dur. plano', 'Dur. tarefas', 'Problema']].concat(achados.map((a) => [a.id, a.nome, a.rec, a.hht, a.plano, a.tarefas, a.problemas.join('; ')])));
+        } },
+      ]);
+    }
+    function _tfCorDoStatus(status) {
+      const s = String(status || '');
+      if (/cinco/i.test(s)) return '#d32f2f';
+      if (/\[recusada\]/i.test(s)) return '#d32f2f';
+      if (/\[adiada\]/i.test(s)) return '#f57c00';
+      if (/\[reprogramada\]/i.test(s)) return '#7b1fa2';
+      if (/^executada/i.test(s)) return '#fbc02d';
+      if (/^(cancelad|conclu)/i.test(s)) return '#9e9e9e';
+      if (/^ativ/i.test(s)) return '#388e3c';
+      if (/^abert/i.test(s)) return '#1976d2';
+      return '';
+    }
+    function _tfAplicarCores(ligar) {
+      const dados = _tfLerListagem();
+      if (!dados) return;
+      const iSolicitada = _tfIndiceDaColuna(dados, 'solicitada');
+      const hoje = new Date();
+      hoje.setHours(0, 0, 0, 0);
+      dados.linhas.forEach((l) => {
+        const primeira = l.tr.cells[0];
+        const cor = ligar ? _tfCorDoStatus(l.status) : '';
+        const sombra = cor ? 'inset 5px 0 0 ' + cor : '';
+        if (sombra || primeira.style.boxShadow) primeira.style.boxShadow = sombra;
+        if (iSolicitada >= 0) {
+          const celula = l.tr.cells[iSolicitada];
+          const atrasada = ligar && /^(abert|ativ)/i.test(l.status) && (() => { const d = _tfDataBr(l.celulas[iSolicitada]); return !!d && d < hoje; })();
+          if (atrasada || celula.style.fontWeight) {
+            celula.style.color = atrasada ? '#c62828' : '';
+            celula.style.fontWeight = atrasada ? 'bold' : '';
+          }
+        }
+      });
+    }
+    function _tfAlternarCores() {
+      let ligado = true;
+      try { ligado = localStorage.getItem('titanflow_cores') !== '0'; } catch (_e) { /* sem armazenamento */ }
+      ligado = !ligado;
+      try { localStorage.setItem('titanflow_cores', ligado ? '1' : '0'); } catch (_e) { /* sem armazenamento */ }
+      _tfAplicarCores(ligado);
+      const b = document.getElementById('tf-btn-cores');
+      if (b) b.textContent = ligado ? '🎨 Cores: ligadas' : '🎨 Cores: desligadas';
+    }
+    function _tfPainelDeAtrasos() {
+      const secao = _tfSecaoAtual();
+      const dados = _tfLerListagem();
+      const iSol = dados ? _tfIndiceDaColuna(dados, 'solicitada') : -1;
+      if (!dados || iSol < 0) {
+        _0x2786ff('Abra a lista de Ordens ou Pedidos e aplique a busca primeiro.', 'warning');
+        return;
+      }
+      const iNum = 0;
+      const iTag = _tfIndiceDaColuna(dados, 'tag');
+      const iDesc = _tfIndiceDaColuna(dados, 'descri');
+      const iOficina = _tfIndiceDaColuna(dados, 'oficina');
+      const hoje = new Date();
+      hoje.setHours(0, 0, 0, 0);
+      const atrasados = [];
+      let analisados = 0;
+      dados.linhas.forEach((l) => {
+        if (l.tr.style.display === 'none') return;
+        analisados++;
+        if (!/^(abert|ativ)/i.test(l.status)) return;
+        const d = _tfDataBr(l.celulas[iSol]);
+        if (!d || d >= hoje) return;
+        atrasados.push({
+          numero: l.celulas[iNum], tag: iTag >= 0 ? l.celulas[iTag] : '', descricao: iDesc >= 0 ? l.celulas[iDesc] : '',
+          solicitada: l.celulas[iSol], dias: Math.round((hoje - d) / 86400000), status: l.status,
+          oficina: iOficina >= 0 ? l.celulas[iOficina] : l.oficina,
+        });
+      });
+      if (!atrasados.length) {
+        _0x2786ff('Nenhum atraso entre as ' + analisados + ' linha(s) visíveis.', 'success');
+        return;
+      }
+      atrasados.sort((a, b) => b.dias - a.dias);
+      const faixas = [['1 a 7 dias', 1, 7], ['8 a 30 dias', 8, 30], ['31 a 90 dias', 31, 90], ['Mais de 90 dias', 91, Infinity]]
+        .map((f) => ({ nome: f[0], qtd: atrasados.filter((a) => a.dias >= f[1] && a.dias <= f[2]).length }));
+      const porOficina = {};
+      atrasados.forEach((a) => { const k = a.oficina || '(sem oficina)'; porOficina[k] = porOficina[k] || { qtd: 0, soma: 0 }; porOficina[k].qtd++; porOficina[k].soma += a.dias; });
+      const oficinas = Object.keys(porOficina).sort((a, b) => porOficina[b].qtd - porOficina[a].qtd);
+      const nome = secao === 'titan_trabajos_pedidos' ? 'pedidos' : 'ordens';
+      const th = 'style="text-align:left;padding:6px 10px;position:sticky;top:0"';
+      const td = 'style="padding:5px 10px;border-bottom:1px solid #f1f5f9"';
+      const media = Math.round(atrasados.reduce((soma, a) => soma + a.dias, 0) / atrasados.length);
+      const maisAntigo = atrasados[0];
+      const maxFaixa = Math.max(1, ...faixas.map((f) => f.qtd));
+      const maxOficina = Math.max(1, ...oficinas.map((o) => porOficina[o].qtd));
+      const barra = (valor, maximo, cor) => '<div class="tf-barra-fundo"><div class="tf-barra-valor" style="width:' + Math.max(3, Math.round((valor / maximo) * 100)) + '%;background:' + cor + '"></div></div>';
+      const coresFaixa = ['#1f9d55', '#f5a524', '#f57c00', '#d93025'];
+      let html = '<div class="tf-cartoes">'
+        + '<div class="tf-cartao tf-cartao-destaque"><span>Em atraso</span><b>' + atrasados.length + '</b><small>de ' + analisados + ' linha(s) visíveis</small></div>'
+        + '<div class="tf-cartao"><span>Atraso médio</span><b>' + media + ' dias</b><small>data solicitada vencida</small></div>'
+        + '<div class="tf-cartao"><span>Mais antigo</span><b>' + maisAntigo.dias + ' dias</b><small>Nº ' + _tfEscapar(maisAntigo.numero) + '</small></div></div>'
+        + '<p id="tf-atrasos-resumo" class="tf-legenda"><b>' + atrasados.length + '</b> ' + nome + ' em atraso (data solicitada anterior a hoje) entre <b>' + analisados + '</b> linha(s) visíveis. Média: <b>' + media + '</b> dias.</p>'
+        + '<div class="tf-duas"><div class="tf-bloco"><h4>Por faixa de atraso</h4><table id="tf-atrasos-faixas"><tr><th ' + th + '>Faixa</th><th ' + th + '>Qtd</th><th ' + th + '></th></tr>'
+        + faixas.map((f, i) => '<tr><td ' + td + '>' + f.nome + '</td><td ' + td + '>' + f.qtd + '</td><td ' + td + ' class="tf-celula-barra">' + barra(f.qtd, maxFaixa, coresFaixa[i]) + '</td></tr>').join('') + '</table></div>'
+        + '<div class="tf-bloco"><h4>Por oficina</h4><table id="tf-atrasos-oficinas"><tr><th ' + th + '>Oficina</th><th ' + th + '>Qtd</th><th ' + th + '>Médio (dias)</th><th ' + th + '></th></tr>'
+        + oficinas.map((o) => '<tr><td ' + td + '>' + _tfEscapar(o) + '</td><td ' + td + '>' + porOficina[o].qtd + '</td><td ' + td + '>' + Math.round(porOficina[o].soma / porOficina[o].qtd) + '</td><td ' + td + ' class="tf-celula-barra">' + barra(porOficina[o].qtd, maxOficina, '#2f6fed') + '</td></tr>').join('') + '</table></div></div>'
+        + '<div class="tf-bloco"><h4>Os 30 mais atrasados</h4><table id="tf-atrasos-lista" style="width:100%"><tr><th ' + th + '>Nº</th><th ' + th + '>Tag</th><th ' + th + '>Descrição</th><th ' + th + '>Solicitada</th><th ' + th + '>Dias</th><th ' + th + '>Oficina</th></tr>'
+        + atrasados.slice(0, 30).map((a) => '<tr><td ' + td + '>' + _tfEscapar(a.numero) + '</td><td ' + td + '>' + _tfEscapar(a.tag) + '</td><td ' + td + '>' + _tfEscapar(a.descricao.slice(0, 70)) + '</td><td ' + td + '>' + _tfEscapar(a.solicitada) + '</td><td ' + td + '><b>' + a.dias + '</b></td><td ' + td + '>' + _tfEscapar(a.oficina) + '</td></tr>').join('') + '</table></div>';
+      _tfModal('⏰ Painel de atrasos', html, [
+        { id: 'tf-atrasos-fechar', texto: 'Fechar', valor: false },
+        { id: 'tf-atrasos-csv', texto: '⬇ CSV dos atrasos', cor: '#28a745', acao: () => {
+          _tfBaixarCsv('titansystem-atrasos-' + nome + '-' + new Date().toISOString().slice(0, 10) + '.csv',
+            [['Nº', 'Tag', 'Descrição', 'Solicitada', 'Dias de atraso', 'Oficina', 'Status']].concat(atrasados.map((a) => [a.numero, a.tag, a.descricao, a.solicitada, a.dias, a.oficina, a.status])));
+        } },
+      ]);
+    }
+    // ======================= Melhorias v8.6 =======================
+    // ---- 2. Selecao direto na tabela
+    function _tfInstalarSelecaoNaTabela() {
+      if (_tfTela() === 'outra' || document.getElementById('tf-sel-barra')) return;
+      const resultado = document.getElementById('resultado');
+      const dados = resultado ? _tfLerListagem() : null;
+      if (!dados || !dados.linhas.length) return;
+      if (dados.linhas.length > 5000) return;
+      const idDe = (tr) => ((tr.cells[0].textContent || '').replace('+', '').trim());
+      const linhas = dados.linhas.filter((l) => /^\d+$/.test(idDe(l.tr)));
+      if (!linhas.length) return;
+      linhas.forEach((l) => {
+        const c = l.tr.cells[0];
+        if (c.querySelector('.tf-sel')) return;
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'tf-sel';
+        cb.title = 'Selecionar (Shift marca um intervalo)';
+        cb.dataset.id = idDe(l.tr);
+        c.insertBefore(cb, c.firstChild);
+      });
+      const barra = document.createElement('div');
+      barra.id = 'tf-sel-barra';
+      barra.innerHTML = '<span id="tf-sel-qtd">0 selecionadas</span>'
+        + '<button type="button" id="tf-sel-visiveis">Selecionar visíveis</button>'
+        + '<button type="button" id="tf-sel-limpar">Limpar seleção</button>';
+      document.body.appendChild(barra);
+      const visiveis = () => linhas.filter((l) => l.tr.style.display !== 'none');
+      let ultimo = null, assinatura = '';
+      const sincronizar = () => {
+        const set = new Set(_0x2b7552);
+        resultado.querySelectorAll('input.tf-sel').forEach((cb) => {
+          const ligado = set.has(cb.dataset.id);
+          if (cb.checked !== ligado) cb.checked = ligado;
+          const tr = cb.closest('tr');
+          if (tr) tr.classList.toggle('tf-sel-on', ligado);
+        });
+        const q = document.getElementById('tf-sel-qtd');
+        if (q) q.textContent = _0x2b7552.length + (_0x2b7552.length === 1 ? ' selecionada' : ' selecionadas');
+        barra.classList.toggle('tf-sel-ativa', _0x2b7552.length > 0);
+      };
+      resultado.addEventListener('click', (ev) => {
+        const cb = ev.target;
+        if (!cb || !cb.classList || !cb.classList.contains('tf-sel')) return;
+        ev.stopPropagation();
+        const vis = visiveis().map((l) => idDe(l.tr));
+        let alvo = [cb.dataset.id];
+        if (ev.shiftKey && ultimo !== null && vis.includes(ultimo)) {
+          const a = vis.indexOf(ultimo), b = vis.indexOf(cb.dataset.id);
+          alvo = vis.slice(Math.min(a, b), Math.max(a, b) + 1);
+        }
+        const set = new Set(_0x2b7552);
+        alvo.forEach((id) => { if (cb.checked) set.add(id); else set.delete(id); });
+        ultimo = cb.dataset.id;
+        _tfSelecionarIds([...set]);
+        sincronizar();
+      }, true);
+      document.getElementById('tf-sel-visiveis').onclick = () => {
+        _tfSelecionarIds([...new Set([..._0x2b7552, ...visiveis().map((l) => idDe(l.tr))])]);
+        sincronizar();
+      };
+      document.getElementById('tf-sel-limpar').onclick = () => { _tfSelecionarIds([]); sincronizar(); };
+      setInterval(() => {
+        const a = _0x2b7552.length + '|' + _0x2b7552.join(',');
+        if (a !== assinatura) { assinatura = a; sincronizar(); }
+      }, 700);
+      sincronizar();
+    }
+    // ---- 4. Buscas salvas (so preenchem o formulario nativo)
+    function _tfBuscasSalvasLer(secao) {
+      try { return JSON.parse(localStorage.getItem('titanflow_buscas_' + secao) || '[]'); } catch (_e) { return []; }
+    }
+    function _tfBuscasSalvasGravar(secao, lista) {
+      try { localStorage.setItem('titanflow_buscas_' + secao, JSON.stringify(lista)); } catch (_e) { /* sem armazenamento */ }
+    }
+    function _tfDiasAtras(texto) {
+      const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(texto || '').trim());
+      if (!m) return null;
+      const d = new Date(+m[3], +m[2] - 1, +m[1]);
+      const hoje = new Date();
+      hoje.setHours(0, 0, 0, 0);
+      return Math.round((hoje - d) / 86400000);
+    }
+    function _tfCapturarBusca(form) {
+      const campos = {};
+      [...form.elements].forEach((el) => {
+        if (!el.name || /^(bAceptar|bRestaurar|fecha_desde|fecha_hasta)$/.test(el.name)) return;
+        if (['button', 'submit', 'hidden', 'file', 'reset', 'password'].includes(el.type)) return;
+        if (el.type === 'radio') { if (el.checked) campos[el.name] = el.value; return; }
+        campos[el.name] = el.type === 'checkbox' ? el.checked : el.value;
+      });
+      const e = form.elements;
+      return {
+        campos,
+        desde: e.fecha_desde && !e.fecha_desde.disabled ? _tfDiasAtras(e.fecha_desde.value) : null,
+        ate: e.fecha_hasta && !e.fecha_hasta.disabled ? _tfDiasAtras(e.fecha_hasta.value) : null,
+      };
+    }
+    function _tfAplicarBuscaSalva(form, b) {
+      Object.keys(b.campos).forEach((nome) => {
+        const el = form.elements[nome];
+        if (!el) return;
+        if (el.length && el[0] && el[0].type === 'radio') { [...el].forEach((r) => { r.checked = r.value === b.campos[nome]; }); return; }
+        if (el.type === 'checkbox') el.checked = !!b.campos[nome];
+        else el.value = b.campos[nome];
+      });
+      const hoje = new Date();
+      [['fecha_desde', b.desde], ['fecha_hasta', b.ate]].forEach(([nome, dias]) => {
+        if (!form.elements[nome]) return;
+        if (dias === null || dias === undefined) return;
+        form.elements[nome].disabled = false;
+        form.elements[nome].value = _tfDataParaForm(new Date(hoje.getTime() - dias * 86400000));
+      });
+    }
+    function _tfRenderizarBuscasSalvas(barra, form, secao) {
+      let caixa = barra.querySelector('#tf-buscas-salvas');
+      if (!caixa) { caixa = document.createElement('span'); caixa.id = 'tf-buscas-salvas'; barra.appendChild(caixa); }
+      caixa.innerHTML = '';
+      const lista = _tfBuscasSalvasLer(secao);
+      lista.forEach((b, i) => {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'tf-pilula tf-salvo';
+        el.dataset.i = String(i);
+        el.title = 'Busca salva. Datas são relativas a hoje.';
+        el.appendChild(document.createTextNode('★ ' + b.nome + ' '));
+        const x = document.createElement('span');
+        x.className = 'tf-x';
+        x.title = 'Remover esta busca';
+        x.textContent = '×';
+        el.appendChild(x);
+        el.onclick = (ev) => {
+          if (ev.target === x) {
+            _tfBuscasSalvasGravar(secao, _tfBuscasSalvasLer(secao).filter((_o, k) => k !== i));
+            _tfRenderizarBuscasSalvas(barra, form, secao);
+            _0x2786ff('Busca removida.', 'info');
+            return;
+          }
+          _tfAplicarBuscaSalva(form, b);
+          _tfEnviarBusca(form);
+        };
+        caixa.appendChild(el);
+      });
+      const novo = document.createElement('button');
+      novo.type = 'button';
+      novo.id = 'tf-busca-salvar';
+      novo.className = 'tf-pilula tf-pilula-novo';
+      novo.title = 'Guarda os filtros que estão preenchidos agora';
+      novo.textContent = '＋ Salvar busca atual';
+      novo.onclick = () => {
+        _tfModal('Salvar busca atual', '<p style="margin:0 0 8px 0">Guarda os filtros preenchidos agora. As datas ficam relativas a hoje (por exemplo, "últimos 30 dias").</p>'
+          + '<input id="tf-busca-nome" type="text" maxlength="40" placeholder="Nome da busca" style="width:100%;box-sizing:border-box;padding:8px">', [
+          { id: 'tf-busca-cancelar', texto: 'Cancelar', valor: false },
+          { id: 'tf-busca-gravar', texto: 'Salvar', cor: '#3b82f6', acao: (fechar) => {
+            const nome = (document.getElementById('tf-busca-nome').value || '').trim();
+            if (!nome) { document.getElementById('tf-busca-nome').focus(); return; }
+            const atual = _tfBuscasSalvasLer(secao).filter((b) => b.nome !== nome);
+            atual.push(Object.assign({ nome }, _tfCapturarBusca(form)));
+            _tfBuscasSalvasGravar(secao, atual);
+            _tfRenderizarBuscasSalvas(barra, form, secao);
+            _0x2786ff('★ Busca "' + nome + '" salva.', 'success');
+            fechar(true);
+          } },
+        ]);
+        setTimeout(() => { const i = document.getElementById('tf-busca-nome'); if (i) i.focus(); }, 30);
+      };
+      caixa.appendChild(novo);
+    }
+    // ---- 5. Painel de carga (contagens das linhas visiveis)
+    function _tfPainelDeCarga() {
+      const secao = _tfSecaoAtual();
+      const dados = _tfLerListagem();
+      if (!dados || !dados.linhas.length) {
+        _0x2786ff('Abra a lista de Ordens ou Pedidos e aplique a busca primeiro.', 'warning');
+        return;
+      }
+      const iOficina = _tfIndiceDaColuna(dados, 'oficina');
+      const iTipo = _tfIndiceDaColuna(dados, 'trabalho');
+      const iPrio = dados.cabecalhos.findIndex((h) => _tfNormalizar(h) === 'p');
+      const iEmissao = _tfIndiceDaColuna(dados, 'emiss');
+      const iSol = _tfIndiceDaColuna(dados, 'solicitada');
+      const hoje = new Date();
+      hoje.setHours(0, 0, 0, 0);
+      const cont = { status: {}, oficina: {}, tipo: {}, prioridade: {}, idade: { '0 a 7 dias': 0, '8 a 30 dias': 0, '31 a 90 dias': 0, 'Mais de 90 dias': 0, 'Sem data': 0 } };
+      const soma = (obj, k) => { const c = k || '(vazio)'; obj[c] = (obj[c] || 0) + 1; };
+      let total = 0, abertas = 0, atrasadas = 0;
+      dados.linhas.forEach((l) => {
+        if (l.tr.style.display === 'none') return;
+        total++;
+        const st = (l.status || '').replace(/\s*\[.*$/, '') || '(sem status)';
+        soma(cont.status, st);
+        if (/^(abert|ativ)/i.test(l.status)) {
+          abertas++;
+          if (iSol >= 0) { const d = _tfDataBr(l.celulas[iSol]); if (d && d < hoje) atrasadas++; }
+        }
+        if (iOficina >= 0) soma(cont.oficina, l.celulas[iOficina]);
+        if (iTipo >= 0) soma(cont.tipo, l.celulas[iTipo]);
+        if (iPrio >= 0) soma(cont.prioridade, l.celulas[iPrio]);
+        const e = iEmissao >= 0 ? _tfDataBr(l.celulas[iEmissao]) : null;
+        if (!e) cont.idade['Sem data']++;
+        else {
+          const dias = Math.round((hoje - e) / 86400000);
+          cont.idade[dias <= 7 ? '0 a 7 dias' : dias <= 30 ? '8 a 30 dias' : dias <= 90 ? '31 a 90 dias' : 'Mais de 90 dias']++;
+        }
+      });
+      const th = 'style="text-align:left;padding:5px 10px"';
+      const td = 'style="padding:4px 10px;border-bottom:1px solid rgba(148,163,184,.15)"';
+      const bloco = (titulo, obj, cor, id) => {
+        const chaves = Object.keys(obj).filter((k) => obj[k] > 0).sort((a, b) => obj[b] - obj[a]);
+        if (!chaves.length) return '';
+        const max = Math.max(1, ...chaves.map((k) => obj[k]));
+        return '<div class="tf-bloco"><h4>' + titulo + '</h4><table id="' + id + '" style="width:100%"><tr><th ' + th + '>Item</th><th ' + th + '>Qtd</th><th ' + th + '>%</th><th ' + th + '></th></tr>'
+          + chaves.map((k) => '<tr><td ' + td + '>' + _tfEscapar(k) + '</td><td ' + td + '>' + obj[k] + '</td><td ' + td + '>' + Math.round(obj[k] * 100 / total) + '%</td><td ' + td + ' class="tf-celula-barra"><div class="tf-barra-fundo"><div class="tf-barra-valor" style="width:' + Math.max(3, Math.round(obj[k] / max * 100)) + '%;background:' + cor + '"></div></div></td></tr>').join('')
+          + '</table></div>';
+      };
+      const nome = secao === 'titan_trabajos_pedidos' ? 'pedidos' : 'ordens';
+      const html = '<div class="tf-cartoes">'
+        + '<div class="tf-cartao tf-cartao-destaque"><span>Na tela</span><b>' + total + '</b><small>' + nome + ' visíveis</small></div>'
+        + '<div class="tf-cartao"><span>Abertas ou ativas</span><b>' + abertas + '</b><small>' + (total ? Math.round(abertas * 100 / total) : 0) + '% do total</small></div>'
+        + '<div class="tf-cartao"><span>Em atraso</span><b>' + atrasadas + '</b><small>data solicitada vencida</small></div></div>'
+        + '<div class="tf-duas">' + bloco('Por status', cont.status, '#3b82f6', 'tf-carga-status') + bloco('Por oficina', cont.oficina, '#10b981', 'tf-carga-oficina') + '</div>'
+        + '<div class="tf-duas">' + bloco('Por tipo de trabalho', cont.tipo, '#f59e0b', 'tf-carga-tipo') + bloco('Por prioridade', cont.prioridade, '#ef4444', 'tf-carga-prioridade') + '</div>'
+        + bloco('Idade desde a emissão', cont.idade, '#8b5cf6', 'tf-carga-idade')
+        + '<p class="tf-legenda">Contagens das linhas visíveis (os chips e filtros valem). Técnico e HH não vêm na listagem do TITAN.</p>';
+      _tfModal('📊 Carga da tela', html, [
+        { id: 'tf-carga-fechar', texto: 'Fechar', valor: false },
+        { id: 'tf-carga-csv', texto: '⬇ CSV da carga', cor: '#10b981', acao: () => {
+          const linhasCsv = [['Quadro', 'Item', 'Quantidade']];
+          Object.keys(cont).forEach((q) => Object.keys(cont[q]).forEach((k) => { if (cont[q][k] > 0) linhasCsv.push([q, k, cont[q][k]]); }));
+          _tfBaixarCsv('titansystem-carga-' + nome + '-' + new Date().toISOString().slice(0, 10) + '.csv', linhasCsv);
+        } },
+      ]);
+    }
+    // ---- 3. Paleta de comandos (Ctrl+K)
+    function _tfComandosDaPaleta() {
+      const link = (parte) => [...document.querySelectorAll('a[href*="seccion=' + parte + '"]')].find((a) => !a.closest('#tf-paleta, #painel-selecao-ordens'));
+      const clicar = (sel) => () => { const el = document.querySelector(sel); if (el) el.click(); };
+      const ir = (rotulo, parte) => {
+        const a = link(parte);
+        return a ? { rotulo: 'Ir para ' + rotulo, dica: 'Navegação', acao: () => { location.href = a.href; } } : null;
+      };
+      const lista = [
+        ir('Ordens', 'titan_trabajos_ordenes'), ir('Pedidos', 'titan_trabajos_pedidos'), ir('Planos de Manutenção', 'titan_planes_de_mantenimiento'),
+        ir('Programação do Plano', 'titan_planes_programacion'), ir('Equipamentos', 'titan_equipos'),
+        { rotulo: 'Mostrar ou ocultar o painel lateral', dica: 'Painel', acao: clicar('#titanflow-toggle-ordens-btn, #titanflow-toggle-planejamento-btn, #titanflow-toggle-equipamentos-btn') },
+        { rotulo: 'Abrir o Dashboard', dica: 'Ordens', acao: clicar('.botao-nova-interface') },
+        { rotulo: 'Histórico das operações em massa', dica: 'Painel', acao: _tfAbrirHistorico },
+        { rotulo: 'Exportar CSV da lista', dica: 'Lista', acao: clicar('#tf-btn-csv') },
+        { rotulo: 'Painel de atrasos', dica: 'Lista', acao: clicar('#tf-btn-atrasos') },
+        { rotulo: 'Carga da tela', dica: 'Lista', acao: clicar('#tf-btn-carga') },
+        { rotulo: 'Enriquecer a lista', dica: 'Lista', acao: clicar('#tf-btn-enriquecer') },
+        { rotulo: 'Ligar ou desligar as cores por status', dica: 'Lista', acao: clicar('#tf-btn-cores') },
+        { rotulo: 'Selecionar todas as linhas visíveis', dica: 'Seleção', acao: clicar('#tf-sel-visiveis') },
+        { rotulo: 'Limpar a seleção', dica: 'Seleção', acao: clicar('#tf-sel-limpar') },
+      ].filter(Boolean);
+      (_tfBuscasSalvasLer(_tfSecaoAtual()) || []).forEach((b) => lista.push({ rotulo: 'Busca salva: ' + b.nome, dica: 'Busca', acao: () => {
+        const f = document.querySelector('form[name="consulta"]');
+        if (f) { _tfAplicarBuscaSalva(f, b); _tfEnviarBusca(f); }
+      } }));
+      return lista;
+    }
+    function _tfIrParaLinha(numero) {
+      const dados = _tfLerListagem();
+      const l = dados && dados.linhas.find((x) => ((x.tr.cells[0].textContent || '').replace('+', '').trim()) === numero);
+      if (!l) return false;
+      l.tr.scrollIntoView({ block: 'center' });
+      l.tr.classList.add('tf-destaque');
+      setTimeout(() => l.tr.classList.remove('tf-destaque'), 2600);
+      return true;
+    }
+    function _tfAbrirPaleta() {
+      if (document.getElementById('tf-paleta')) { document.getElementById('tf-paleta').remove(); return; }
+      const comandos = _tfComandosDaPaleta();
+      const fundo = document.createElement('div');
+      fundo.id = 'tf-paleta';
+      fundo.innerHTML = '<div class="tf-paleta-caixa"><input id="tf-paleta-busca" type="text" autocomplete="off" placeholder="Digite um comando ou o número de uma ordem/pedido da lista…"><div id="tf-paleta-lista"></div><div class="tf-paleta-rodape">↑↓ navega · Enter executa · Esc fecha</div></div>';
+      document.body.appendChild(fundo);
+      const entrada = fundo.querySelector('#tf-paleta-busca');
+      const caixaLista = fundo.querySelector('#tf-paleta-lista');
+      let itens = [], sel = 0;
+      const fechar = () => fundo.remove();
+      const desenhar = () => {
+        const q = _tfNormalizar(entrada.value);
+        itens = comandos.filter((c) => q.split(' ').every((p) => _tfNormalizar(c.rotulo + ' ' + c.dica).includes(p)));
+        if (/^\d{1,9}$/.test(entrada.value.trim())) {
+          const n = entrada.value.trim();
+          itens.unshift({ rotulo: 'Ir para o nº ' + n + ' na lista desta tela', dica: 'Número', acao: () => { if (!_tfIrParaLinha(n)) _0x2786ff('O nº ' + n + ' não está na lista desta tela.', 'warning'); } });
+        }
+        sel = Math.min(sel, Math.max(0, itens.length - 1));
+        caixaLista.innerHTML = itens.length ? '' : '<div class="tf-paleta-vazio">Nada encontrado.</div>';
+        itens.forEach((c, i) => {
+          const el = document.createElement('div');
+          el.className = 'tf-paleta-item' + (i === sel ? ' tf-paleta-sel' : '');
+          el.innerHTML = '<span>' + _tfEscapar(c.rotulo) + '</span><small>' + _tfEscapar(c.dica) + '</small>';
+          el.onclick = () => { fechar(); c.acao(); };
+          caixaLista.appendChild(el);
+        });
+      };
+      entrada.addEventListener('input', () => { sel = 0; desenhar(); });
+      entrada.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') { fechar(); return; }
+        if (ev.key === 'ArrowDown') { sel = Math.min(itens.length - 1, sel + 1); desenhar(); ev.preventDefault(); }
+        else if (ev.key === 'ArrowUp') { sel = Math.max(0, sel - 1); desenhar(); ev.preventDefault(); }
+        else if (ev.key === 'Enter' && itens[sel]) { const c = itens[sel]; fechar(); c.acao(); }
+      });
+      fundo.addEventListener('mousedown', (ev) => { if (ev.target === fundo) fechar(); });
+      desenhar();
+      entrada.focus();
+    }
+    function _tfInstalarAtalhos() {
+      if (window.top !== window || document.documentElement.dataset.tfAtalhos) return;
+      document.documentElement.dataset.tfAtalhos = '1';
+      document.addEventListener('keydown', (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && String(ev.key).toLowerCase() === 'k') {
+          ev.preventDefault();
+          _tfAbrirPaleta();
+        }
+      });
+    }
+    // ---- 6. Aviso de falhas ao fim de uma operacao em massa
+    function _tfAvisoDeFalhas(operacao, falhas) {
+      const antigo = document.getElementById('tf-aviso-falhas');
+      if (antigo) antigo.remove();
+      const ids = [...new Set(falhas.map((f) => f.id))];
+      const caixa = document.createElement('div');
+      caixa.id = 'tf-aviso-falhas';
+      caixa.innerHTML = '<div><b>⚠ ' + falhas.length + ' falha(s)</b> em ' + _tfEscapar(operacao) + '</div>'
+        + '<div class="tf-aviso-botoes"><button type="button" id="tf-aviso-refazer">Selecionar só as que falharam</button>'
+        + '<button type="button" id="tf-aviso-historico">Ver motivos</button><button type="button" id="tf-aviso-fechar" title="Fechar">×</button></div>';
+      document.body.appendChild(caixa);
+      caixa.querySelector('#tf-aviso-refazer').onclick = () => {
+        _tfSelecionarIds(ids);
+        _0x2786ff('📋 ' + ids.length + ' item(ns) que falharam selecionado(s). Confira e rode a operação de novo.', 'info');
+        caixa.remove();
+      };
+      caixa.querySelector('#tf-aviso-historico').onclick = () => { caixa.remove(); _tfAbrirHistorico(); };
+      caixa.querySelector('#tf-aviso-fechar').onclick = () => caixa.remove();
+    }
+    function _tfBotaoFlutuante(id, texto, titulo, _topo, aoClicar) {
+      if (document.getElementById(id)) return;
+      let barra = document.getElementById('tf-barra');
+      if (!barra) {
+        barra = document.createElement('div');
+        barra.id = 'tf-barra';
+        barra.innerHTML = '<div class="tf-titulo">TitanSystem · Ferramentas</div>';
+        document.body.appendChild(barra);
+      }
+      const b = document.createElement('button');
+      b.id = id;
+      b.type = 'button';
+      b.className = 'tf-btn';
+      b.title = titulo;
+      b.textContent = texto;
+      b.onclick = (ev) => {
+        ev.preventDefault();
+        aoClicar();
+      };
+      barra.appendChild(b);
+    }
+    // Busca rápida e trava de busca ampla (Ordens e Pedidos).
+    // O formulário nativo vem com Desde = 01/01/2020 e sem status: um clique em
+    // Aplicar filtro baixa a base inteira (dezenas de milhares de linhas, dezenas
+    // de MB). Aqui só se preenchem os campos nativos e se envia o formulário nativo.
+    function _tfDataParaForm(d) {
+      const dois = (n) => String(n).padStart(2, '0');
+      return dois(d.getDate()) + '/' + dois(d.getMonth() + 1) + '/' + d.getFullYear();
+    }
+    function _tfDefinirCampo(form, nome, valor) {
+      const campo = form.elements[nome];
+      if (campo) campo.value = valor;
+    }
+    function _tfPresetsDeBusca(secao) {
+      const ordens = secao === 'titan_trabajos_ordenes';
+      const porStatus = (id, texto, dica, estado) => ({ id, texto, dica, aplicar: (f) => { _tfDefinirCampo(f, 'estado_id', estado); _tfDefinirCampo(f, 'edad', ''); } });
+      const porPeriodo = (id, texto, dias) => ({
+        id, texto, dica: 'Emitidas nos últimos ' + dias + ' dias, de qualquer status',
+        aplicar: (f) => {
+          const hoje = new Date();
+          const inicio = new Date(hoje.getTime() - dias * 86400000);
+          _tfDefinirCampo(f, 'estado_id', '');
+          _tfDefinirCampo(f, 'edad', '');
+          _tfDefinirCampo(f, ordens ? 'tipo_fecha1' : 'tipo_fecha', 'fecha');
+          ['fecha_desde', 'fecha_hasta'].forEach((n) => { if (f.elements[n]) f.elements[n].disabled = false; });
+          _tfDefinirCampo(f, 'fecha_desde', _tfDataParaForm(inicio));
+          _tfDefinirCampo(f, 'fecha_hasta', _tfDataParaForm(hoje));
+        },
+      });
+      const lista = ordens
+        ? [porStatus('abertas', 'Abertas', 'Só Ordens abertas (qualquer data)', '1'), porStatus('ativas', 'Ativas', 'Só Ordens ativas (qualquer data)', '2'), porStatus('executadas', 'Executadas (a fechar)', 'Ordens terminadas, esperando o fechamento', '5')]
+        : [porStatus('abertos', 'Abertos', 'Só Pedidos abertos (qualquer data)', '1'), porStatus('ativos', 'Ativos', 'Só Pedidos ativos (qualquer data)', '2')];
+      return lista.concat([porPeriodo('30d', 'Últimos 30 dias', 30), porPeriodo('90d', 'Últimos 90 dias', 90), porPeriodo('1a', 'Último ano', 365)]);
+    }
+    function _tfEnviarBusca(form) {
+      form.dataset.tfLiberado = '1';
+      if (form.requestSubmit && form.elements.bAceptar) form.requestSubmit(form.elements.bAceptar);
+      else form.submit();
+    }
+    function _tfBuscaEhAmpla(form) {
+      const ignorar = /^(fecha_desde|fecha_hasta|tipo_fecha\d?|bAceptar|bRestaurar)$/;
+      const preenchido = [...form.elements].some((el) => el.name && !ignorar.test(el.name) && el.type !== 'button' && el.type !== 'submit'
+        && (el.type === 'checkbox' ? el.checked : String(el.value || '').trim() !== ''));
+      if (preenchido) return false;
+      const desde = form.elements.fecha_desde ? form.elements.fecha_desde.value.trim() : '';
+      if (desde === '' || form.elements.fecha_desde.disabled) return true;
+      const d = _tfDataBr(desde.replace(/^(\d\d\/\d\d\/)(\d{4})$/, (_m, a, ano) => a + ano.slice(2)));
+      return !d || (Date.now() - d.getTime()) / 86400000 > 365;
+    }
+    function _tfEstatisticaDeCarga(secao) {
+      try { return JSON.parse(localStorage.getItem('titanflow_carga_' + secao) || 'null'); } catch (_e) { return null; }
+    }
+    function _tfRegistrarCarga(secao) {
+      try {
+        const resultado = document.getElementById('resultado');
+        const linhas = resultado ? resultado.querySelectorAll('table tr').length : 0;
+        if (linhas < 2000) return;
+        const nav = performance.getEntriesByType('navigation')[0];
+        const segundos = nav ? Math.round((nav.responseEnd - nav.startTime) / 1000) : 0;
+        localStorage.setItem('titanflow_carga_' + secao, JSON.stringify({ linhas, segundos, em: new Date().toISOString().slice(0, 10) }));
+      } catch (_e) { /* sem armazenamento: só perde a estimativa */ }
+    }
+    function _tfInstalarBuscaRapida() {
+      const secao = _tfSecaoAtual();
+      if (secao !== 'titan_trabajos_ordenes' && secao !== 'titan_trabajos_pedidos') return;
+      const form = document.querySelector('form[name="consulta"]');
+      if (!form || document.getElementById('tf-busca-rapida')) return;
+      const presets = _tfPresetsDeBusca(secao);
+      const barra = document.createElement('div');
+      barra.id = 'tf-busca-rapida';
+      barra.innerHTML = '<span class="tf-busca-titulo">⚡ Busca rápida</span>';
+      presets.forEach((p) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.id = 'tf-busca-' + p.id;
+        b.className = 'tf-pilula';
+        b.title = p.dica;
+        b.textContent = p.texto;
+        b.onclick = () => { p.aplicar(form); _tfEnviarBusca(form); };
+        barra.appendChild(b);
+      });
+      _tfRenderizarBuscasSalvas(barra, form, secao);
+      // Mes e ano: preenche Desde/Ate do formulario nativo com o mes inteiro
+      const ordensTela = secao === 'titan_trabajos_ordenes';
+      const hojeMes = new Date();
+      const nomesMes = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+      const grupo = document.createElement('span');
+      grupo.id = 'tf-busca-mesano';
+      grupo.innerHTML = '<span class="tf-busca-titulo">📅 Mês</span>'
+        + '<select id="tf-mes" title="Mês">' + nomesMes.map((n, i) => '<option value="' + i + '"' + (i === hojeMes.getMonth() ? ' selected' : '') + '>' + n + '</option>').join('') + '</select>'
+        + '<select id="tf-ano" title="Ano">' + (() => { let o = ''; for (let a = hojeMes.getFullYear(); a >= 2020; a--) o += '<option value="' + a + '">' + a + '</option>'; return o; })() + '</select>'
+        + '<select id="tf-mes-campo" title="Pesquisar por (a data que o mês filtra)"></select>'
+        + '<button type="button" id="tf-busca-mes" class="tf-pilula" title="Busca o mês inteiro (de qualquer status)">Buscar mês</button>';
+      barra.appendChild(grupo);
+      // "Pesquisar por": as opcoes vem do seletor nativo (emissao, solicitada, programada...)
+      const campoNativo = form.elements[ordensTela ? 'tipo_fecha1' : 'tipo_fecha'];
+      const campoMes = grupo.querySelector('#tf-mes-campo');
+      if (campoNativo && campoNativo.options) {
+        [...campoNativo.options].filter((o) => o.value !== '').forEach((o) => {
+          const x = document.createElement('option');
+          x.value = o.value; x.textContent = o.textContent.trim();
+          campoMes.appendChild(x);
+        });
+        campoMes.value = campoNativo.value !== '' ? campoNativo.value : 'fecha';
+      } else campoMes.style.display = 'none';
+      grupo.querySelector('#tf-busca-mes').onclick = () => {
+        const m = +grupo.querySelector('#tf-mes').value, a = +grupo.querySelector('#tf-ano').value;
+        _tfDefinirCampo(form, 'estado_id', '');
+        _tfDefinirCampo(form, 'edad', '');
+        if (campoMes.value) _tfDefinirCampo(form, ordensTela ? 'tipo_fecha1' : 'tipo_fecha', campoMes.value);
+        ['fecha_desde', 'fecha_hasta'].forEach((n) => { if (form.elements[n]) form.elements[n].disabled = false; });
+        _tfDefinirCampo(form, 'fecha_desde', _tfDataParaForm(new Date(a, m, 1)));
+        _tfDefinirCampo(form, 'fecha_hasta', _tfDataParaForm(new Date(a, m + 1, 0)));
+        _tfEnviarBusca(form);
+      };
+      const ancora = document.getElementById('filtros') || form;
+      ancora.parentNode.insertBefore(barra, ancora);
+      form.addEventListener('submit', (ev) => {
+        if (form.dataset.tfLiberado === '1') return;
+        if (localStorage.getItem('titanflow_trava_busca') === '0' || !_tfBuscaEhAmpla(form)) return;
+        ev.preventDefault();
+        const est = _tfEstatisticaDeCarga(secao);
+        const nome = secao === 'titan_trabajos_pedidos' ? 'Pedidos' : 'Ordens';
+        const quanto = est ? 'Da última vez, esta busca trouxe <b>' + est.linhas.toLocaleString('pt-BR') + '</b> linhas e levou cerca de <b>' + est.segundos + ' s</b> (' + est.em.split('-').reverse().join('/') + ').'
+          : 'Ela pode trazer dezenas de milhares de linhas e levar mais de 20 segundos.';
+        const escolhas = presets.filter((p) => ['abertas', 'abertos', 'ativas', 'ativos', '90d'].includes(p.id));
+        const botoes = escolhas.map((p) => ({ id: 'tf-guarda-' + p.id, texto: p.texto, cor: '#2f6fed', acao: (fechar) => { fechar(true); p.aplicar(form); _tfEnviarBusca(form); } }));
+        botoes.push({ id: 'tf-guarda-tudo', texto: 'Buscar tudo mesmo assim', cor: '#6c757d', acao: (fechar) => { fechar(true); _tfEnviarBusca(form); } });
+        botoes.push({ id: 'tf-guarda-cancelar', texto: 'Cancelar', cor: '#adb5bd', valor: false });
+        _tfModal('Busca muito ampla', '<p style="margin:0 0 8px 0">Sem status nem período curto, o TITAN envia <b>todas as ' + nome + ' desde 2020</b> de uma vez, e a lentidão é toda do download.</p>'
+          + '<p style="margin:0 0 8px 0">' + quanto + '</p><p style="margin:0">Escolha um recorte:</p>', botoes);
+      });
+      _tfRegistrarCarga(secao);
+    }
+    function _tfInstalarFerramentasDeListagem() {
+      try {
+        const secao = _tfSecaoAtual();
+        const comCsv = ['titan_trabajos_ordenes', 'titan_trabajos_pedidos', 'titan_planes_de_mantenimiento', 'titan_planes_programacion', 'titan_equipos'];
+        if (comCsv.includes(secao)) _tfBotaoFlutuante('tf-btn-csv', '⬇ Exportar CSV', 'Baixa em CSV as linhas que estão na tela', 56, _tfExportarListagem);
+        if (secao === 'titan_trabajos_ordenes' || secao === 'titan_trabajos_pedidos') _tfBotaoFlutuante('tf-btn-enriquecer', '➕ Enriquecer lista', 'Lê o detalhe de cada linha visível (somente leitura) e mostra na lista; o CSV passa a incluir esses dados', 92, _tfEnriquecerLista);
+        if (secao === 'titan_trabajos_ordenes' || secao === 'titan_trabajos_pedidos') {
+          _tfBotaoFlutuante('tf-btn-atrasos', '⏰ Atrasos', 'Resumo dos itens abertos ou ativos com data solicitada vencida, nas linhas visíveis', 128, _tfPainelDeAtrasos);
+          let coresLigadas = true;
+          try { coresLigadas = localStorage.getItem('titanflow_cores') !== '0'; } catch (_e) { /* sem armazenamento */ }
+          _tfBotaoFlutuante('tf-btn-cores', coresLigadas ? '🎨 Cores: ligadas' : '🎨 Cores: desligadas', 'Liga ou desliga a faixa colorida por status e o destaque de data vencida', 164, _tfAlternarCores);
+          const resultadoTabela = document.getElementById('resultado');
+          if (resultadoTabela && resultadoTabela.getElementsByTagName('tr').length > 3000) setTimeout(() => _tfAplicarCores(coresLigadas), 150);
+          else _tfAplicarCores(coresLigadas);
+        }
+        if (secao === 'titan_planes_de_mantenimiento') _tfBotaoFlutuante('tf-btn-auditar-planos', '🔍 Conferir planos', 'Aponta planos com duração divergente, sem tarefas ou HHT inconsistente', 92, _tfAuditarPlanos);
+        if (secao === 'titan_trabajos_ordenes' || secao === 'titan_trabajos_pedidos') {
+          _tfBotaoFlutuante('tf-btn-carga', '📊 Carga', 'Contagens por status, oficina, tipo, prioridade e idade das linhas visíveis', 146, _tfPainelDeCarga);
+        }
+        _tfInstalarAtalhos();
+        _tfInstalarChips();
+        _tfInstalarBuscaRapida();
+        if (secao === 'titan_trabajos_ordenes' || secao === 'titan_trabajos_pedidos') setTimeout(_tfInstalarSelecaoNaTabela, 300);
+      } catch (erro) {
+        console.error('Falha ao instalar as ferramentas da listagem:', erro);
+      }
+    }
     function _tfTela() {
       const s = new URLSearchParams(location.search).get('seccion');
       return s === 'titan_trabajos_pedidos' ? 'pedidos' : (s === 'titan_trabajos_ordenes' ? 'ordens' : 'outra');
@@ -5302,8 +6877,8 @@
         fundo.id = 'tf-modal';
         Object.assign(fundo.style, { position: 'fixed', inset: '0', background: 'rgba(0,0,0,0.55)', zIndex: '100000', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Arial, sans-serif' });
         const caixa = document.createElement('div');
-        Object.assign(caixa.style, { background: '#fff', borderRadius: '8px', padding: '18px 20px', width: 'min(860px, 92vw)', maxHeight: '82vh', display: 'flex', flexDirection: 'column', boxShadow: '0 6px 24px rgba(0,0,0,0.35)' });
-        caixa.innerHTML = '<h3 style="margin:0 0 10px 0;font-size:18px;color:#222">' + _tfEscapar(titulo) + '</h3>'
+        Object.assign(caixa.style, { background: '#fff', borderRadius: '14px', padding: '20px 22px', width: 'min(860px, 92vw)', maxHeight: '82vh', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 50px rgba(15,23,42,0.35)' });
+        caixa.innerHTML = '<h3 style="margin:0 0 12px 0;font-size:18px;color:#111827">' + _tfEscapar(titulo) + '</h3>'
           + '<div class="tf-corpo" style="overflow:auto;flex:1;font-size:13px;color:#333">' + corpoHtml + '</div>'
           + '<div class="tf-botoes" style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"></div>';
         const fechar = (v) => { fundo.remove(); resolver(v); };
@@ -5311,7 +6886,7 @@
           const el = document.createElement('button');
           el.id = b.id;
           el.textContent = b.texto;
-          Object.assign(el.style, { padding: '8px 16px', border: 'none', borderRadius: '5px', color: '#fff', fontWeight: 'bold', cursor: 'pointer', background: b.cor || '#6c757d' });
+          Object.assign(el.style, { padding: '9px 18px', border: 'none', borderRadius: '8px', color: '#fff', fontWeight: '600', cursor: 'pointer', background: b.cor || '#6c757d' });
           el.onclick = () => (b.acao ? b.acao(fechar, caixa) : fechar(b.valor));
           caixa.querySelector('.tf-botoes').appendChild(el);
         }
@@ -5381,6 +6956,7 @@
           ok: interrompido ? null : ids.filter((id) => !idsFalha.has(id)),
         });
         if (falhas.length) _0x2786ff('🕘 ' + falhas.length + ' falha(s) registrada(s) no Histórico, com o motivo de cada uma.', 'warning', 0x1b58);
+        if (falhas.length) _tfAvisoDeFalhas(operacao, falhas);
       }
       if (erro) throw erro;
     }
@@ -5429,6 +7005,13 @@
         html += '</div>';
       });
       const promessa = _tfModal('🕘 Histórico de operações', html, [
+        { id: 'tf-hist-todas', texto: 'Selecionar todas as falhas desta tela', cor: '#f59e0b', acao: (fechar) => {
+          const ids = [...new Set(h.filter((x) => x.tela === tela && !x.semRefazer).flatMap((x) => x.falhas.map((f) => f.id)))];
+          if (!ids.length) { _0x2786ff('Nenhuma falha registrada para esta tela.', 'info'); return; }
+          _tfSelecionarIds(ids);
+          _0x2786ff('📋 ' + ids.length + ' item(ns) com falha selecionado(s).', 'info');
+          fechar(null);
+        } },
         { id: 'tf-hist-exportar', texto: 'Exportar CSV', cor: '#3366ff', acao: () => _tfExportarHistorico() },
         { id: 'tf-hist-fechar', texto: 'Fechar', valor: null },
       ]);
@@ -7568,7 +9151,6 @@ if (campoTipo && campoTipo.parentNode && campoTipo.parentNode.parentNode) {
             .titanflow-update-overlay {
                 position: fixed; top: 0; left: 0; width: 100%; height: 100%;
                 background-color: rgba(2, 6, 23, 0.85); /* Fundo escuro profundo */
-                backdrop-filter: blur(8px); /* Desfoque no fundo */
                 z-index: 10003;
                 display: flex; justify-content: center; align-items: center;
                 font-family: 'Poppins', sans-serif;
