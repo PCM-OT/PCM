@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TitanSystem 🚀
 // @namespace    http://tampermonkey.net/
-// @version      8.6
+// @version      8.7
 // @description  Otimiza e automatiza o fluxo de trabalho de Ordens de Serviço no sistema Titan, desde a criação até o fechamento.
 // @author       PCM - OTAMERICA
 // @run-at       document-idle
@@ -9096,6 +9096,13 @@ if (campoTipo && campoTipo.parentNode && campoTipo.parentNode.parentNode) {
             console.error("[Interface Albatros] Erro em uma das buscas:", _0x2b8298), alert("Ocorreu um erro ao buscar as ordens. Verifique o console (F12).");
           }).finally(() => {
             _0x967029.style.display = "none";
+            // As buscas do Dashboard sao POSTs ao filtro de Ordens e o TITAN guarda o ultimo filtro na sessao:
+            // ao voltar para a aba Ordens ele aparecia pre-selecionado. Aqui devolvemos o filtro ao padrao
+            // com a mesma chamada do botao nativo Limpar filtro (clean=1).
+            try {
+              const limpar = '/albatros/admin.php?SESID=' + _0x22d0bd + '&n1=200&n2=202&in=30&seccion=titan_trabajos_ordenes&orden_id=0&estado_id=0&tag=0&operador_id=0&taller_id=0&especialidad_id=0&equipo_nombre=0&equipo_clase_id=0&equipo_categoria_id=0&fecha_desde=0&fecha_hasta=0&tipo_fecha1=0&tipo_fecha2=0&backlog_categoria_id=0&activas_filtro=0&edad=0&empresa_id=0&persona_id=0&desde_tocica=0&filtro_especial1=0&urgencia_color=0&clean=1';
+              GM_xmlhttpRequest({ 'method': 'GET', 'url': limpar, 'onload': () => {}, 'onerror': () => {} });
+            } catch (_e) { /* so conveniencia: o filtro guardado fica como estava */ }
           });
         }
         document.getElementById('botao-buscar').addEventListener("click", _0x484fd9);
