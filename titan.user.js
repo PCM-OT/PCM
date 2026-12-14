@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TitanSystem 🚀
 // @namespace    http://tampermonkey.net/
-// @version      8.11
+// @version      8.12
 // @description  Otimiza e automatiza o fluxo de trabalho de Ordens de Serviço no sistema Titan, desde a criação até o fechamento.
 // @author       PCM - OTAMERICA
 // @run-at       document-idle
@@ -4913,6 +4913,7 @@
 
         _0xf02b62.appendChild(_0x2029e5);
         _0x5f5540();
+        if (_0x4458b3 !== 'tecnico' && _tfSecaoAtual() === 'titan_trabajos_ordenes') _0xf02b62.appendChild(_tfBlocoBacklog());
         _0xf02b62['appendChild'](_0x15cf9a);
 
         // --- AQUI COMEÇA A MUDANÇA DA ETAPA 2 ---
@@ -6781,7 +6782,10 @@
     function _tfLimparFiltroRemanescente(form) {
       try {
         if (window.top !== window || localStorage.getItem('titanflow_limpar_ao_entrar') === '0') return false;
-        if (/[?&](op|clean)=/.test(location.search)) return false;
+        // So a URL pura de entrada (menu): qualquer outro parametro (op, clean, col de ordenacao,
+        // pagina) e uma acao do usuario sobre a lista atual e nao pode limpar o filtro.
+        const permitidos = ['SESID', 'n1', 'n2', 'in', 'seccion'];
+        for (const chave of new URLSearchParams(location.search).keys()) { if (permitidos.indexOf(chave) < 0) return false; }
         const nav = (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || null;
         if (nav && nav.type !== 'navigate') return false;
         const aplicou = Number(sessionStorage.getItem('tf_aplicou') || 0);
@@ -7921,6 +7925,151 @@ _0x5b2119['click']();
           , 'credentials': 'include'
         });
       if (!_0x23e352['ok']) throw new Error("Servidor rejeitou a ativação (status " + _0x23e352.status + "). Verifique se a OS tem mão de obra.");
+    }
+    // ---- Backlog em massa (v8.12) ----
+    // Dirige o formulario nativo da Ordem (op=m) num iframe oculto: so mexe no campo
+    // Estado Planificacao (key__backlog_categorias__id) e clica no Salve nativo.
+    // O TITAN so deixa editar o backlog de Ordens Abertas; as demais falham com motivo.
+    function _tfOpcoesBacklog() {
+      const nativo = document.getElementById('backlog_categoria_id');
+      let opcoes = nativo ? Array.from(nativo.options).filter((o) => o.value !== '').map((o) => ({ valor: o.value, texto: o.textContent.trim() })) : [];
+      if (!opcoes.length) {
+        opcoes = [['4', 'Esperando evento'], ['5', 'Esperando ingeniería'], ['2', 'Esperando materiales'], ['1', 'Esperando planificación'], ['3', 'Esperando servicios'], ['6', 'Lista para programar']].map((o) => ({ valor: o[0], texto: o[1] }));
+      }
+      return opcoes;
+    }
+    function _tfAlterarBacklogOrdem(ordemId, valor, sesid, n1, n2, inn) {
+      return new Promise((resolver, rejeitar) => {
+        const fr = document.createElement('iframe');
+        fr.style.display = 'none';
+        const limpar = () => { if (document.body.contains(fr)) document.body.removeChild(fr); };
+        const falhar = (msg) => { limpar(); rejeitar(new Error(msg)); };
+        let n = 0;
+        const passo1 = setInterval(() => {
+          n++;
+          try {
+            const d = fr.contentDocument;
+            if (d && d.readyState === 'complete' && d.getElementById('formDatos')) {
+              clearInterval(passo1);
+              const estado = d.getElementById('key__trabajos_estados__id');
+              const campo = d.getElementById('key__backlog_categorias__id');
+              if (!campo) return falhar('o formulário da Ordem ' + ordemId + ' não tem o campo de backlog');
+              if (!estado || String(estado.value) !== '1') return falhar('a Ordem ' + ordemId + ' não está Aberta: o TITAN só permite backlog em Ordens Abertas');
+              if (!Array.from(campo.options).some((o) => o.value === valor)) return falhar('o TITAN não oferece este backlog para a Ordem ' + ordemId);
+              if (campo.value === valor) { limpar(); return resolver('ja-estava'); }
+              campo.disabled = false;
+              campo.value = valor;
+              campo.dispatchEvent(new Event('change'));
+              const alertas = [];
+              try { fr.contentWindow.alert = (m) => { alertas.push(String(m)); }; } catch (_e) { /* sem acesso ao iframe */ }
+              let k = 0;
+              const passo2 = setInterval(() => {
+                k++;
+                try {
+                  const d2 = fr.contentDocument;
+                  if (d2 && d2.readyState === 'complete' && !d2.getElementById('formDatos')) {
+                    clearInterval(passo2);
+                    const msg = d2.getElementById('informacion_mensaje');
+                    const ok = msg && /modificad/i.test(msg.textContent || '');
+                    limpar();
+                    if (ok) resolver('alterada');
+                    else rejeitar(new Error('o TITAN não confirmou a gravação do backlog da Ordem ' + ordemId));
+                  } else if (alertas.length) {
+                    clearInterval(passo2);
+                    falhar('o TITAN recusou salvar a Ordem ' + ordemId + ': ' + alertas[0].replace(/\s+/g, ' ').trim());
+                  } else if (k > 120) {
+                    clearInterval(passo2);
+                    falhar('timeout: o TITAN não confirmou o backlog da Ordem ' + ordemId);
+                  }
+                } catch (e) { clearInterval(passo2); limpar(); rejeitar(e); }
+              }, 250);
+              const salvar = d.getElementById('bEnviar');
+              if (!salvar) { clearInterval(passo2); return falhar('o formulário da Ordem ' + ordemId + ' não tem o botão Salve'); }
+              const validar = fr.contentWindow.required_fields_check;
+              if (typeof validar === 'function' && validar(d.getElementById('formDatos')) === false) { clearInterval(passo2); return falhar('a Ordem ' + ordemId + ' tem campos obrigatórios em branco: o próprio TITAN não deixaria salvar'); }
+              salvar.click();
+            } else if (n > 150) {
+              clearInterval(passo1);
+              falhar('timeout: o formulário da Ordem ' + ordemId + ' não abriu');
+            }
+          } catch (e) { clearInterval(passo1); limpar(); rejeitar(e); }
+        }, 100);
+        fr.src = '/albatros/admin.php?SESID=' + encodeURIComponent(sesid) + '&n1=' + n1 + '&n2=' + n2 + '&in=' + inn + '&seccion=titan_trabajos_ordenes&op=m&id_reg=' + encodeURIComponent(ordemId);
+        document.body.appendChild(fr);
+      });
+    }
+    async function _tfBacklogEmMassa(valor, rotulo, progresso) {
+      const url = new URLSearchParams(location.search);
+      if (url.get('seccion') !== 'titan_trabajos_ordenes') {
+        _0x2786ff('Backlog em massa é uma operação de Ordens: use na tela de Ordens. Nada foi feito.', 'error', 6000);
+        throw new Error('Backlog em massa fora da tela de Ordens.');
+      }
+      if (_0x5b5dcd) { _0x2786ff('Já existe um processamento em andamento.', 'warning'); return; }
+      const sesid = url.get('SESID'), n1 = url.get('n1'), n2 = url.get('n2'), inn = url.get('in');
+      if (!sesid || !n1 || !n2 || !inn) throw new Error('Parâmetros de navegação não encontrados na URL.');
+      _0x5b5dcd = true;
+      const ids = [..._0x2b7552];
+      const total = ids.length;
+      let feitas = 0, alteradas = 0, jaEstava = 0, falhas = 0, cursor = 0;
+      _0x2786ff('Alterando o backlog de ' + total + ' ordens para "' + rotulo + '"...', 'info');
+      const trabalhador = async () => {
+        while (cursor < total) {
+          if (!_0x5b5dcd) break;
+          const id = ids[cursor++];
+          try {
+            const r = await _tfAlterarBacklogOrdem(id, valor, sesid, n1, n2, inn);
+            if (r === 'ja-estava') jaEstava++; else alteradas++;
+          } catch (erro) {
+            falhas++;
+            console.error('Falha ao alterar backlog da ordem ' + id + ':', erro);
+          }
+          feitas++;
+          if (progresso) progresso(feitas / total);
+        }
+      };
+      const pool = [];
+      for (let i = 0; i < Math.min(3, total); i++) pool.push(trabalhador());
+      await Promise.all(pool);
+      if (!_0x5b5dcd) _0x2786ff('Processo interrompido.', 'warning');
+      _0x5b5dcd = false;
+      _0x2786ff('Concluído! ' + alteradas + ' alteradas, ' + jaEstava + ' já estavam assim, ' + falhas + ' falharam.', falhas > 0 ? 'warning' : 'success', 6000);
+      if (falhas === 0 && total > 0) setTimeout(() => { location.reload(); }, 500);
+      else if (falhas > 0) _0x2786ff('Algumas ordens falharam. A página não será recarregada.', 'error', 6000);
+    }
+    function _tfBlocoBacklog() {
+      const bloco = document.createElement('div');
+      bloco.id = 'tf-backlog-bloco';
+      bloco.style.cssText = 'margin:8px 0;padding:8px;border:1px solid #cfd8e3;border-radius:8px;background:#fff';
+      const titulo = document.createElement('div');
+      titulo.style.cssText = 'font-weight:600;font-size:13px;margin-bottom:5px;color:#1f2a44';
+      titulo.textContent = 'Backlog (Estado de planificação) — só Ordens Abertas';
+      const seletor = document.createElement('select');
+      seletor.id = 'tf-backlog-valor';
+      seletor.style.cssText = 'width:100%;padding:5px;margin-bottom:6px;border:1px solid #cfd8e3;border-radius:6px;font-size:12px';
+      const escolha = document.createElement('option');
+      escolha.value = '__';
+      escolha.textContent = '— escolha o novo backlog —';
+      seletor.appendChild(escolha);
+      _tfOpcoesBacklog().forEach((o) => { const op = document.createElement('option'); op.value = o.valor; op.textContent = o.texto; seletor.appendChild(op); });
+      const vazio = document.createElement('option');
+      vazio.value = '';
+      vazio.textContent = '(sem backlog — limpar)';
+      seletor.appendChild(vazio);
+      const botao = document.createElement('button');
+      botao.id = 'tf-btn-backlog';
+      botao.type = 'button';
+      botao.className = 'titanflow-action-btn';
+      botao.innerHTML = '<span class="btn-text">Alterar Backlog em Massa</span><span class="btn-progress-fill"></span>';
+      botao.style.cssText = 'width:100%;background-color:#6f42c1;color:#fff;border:none;border-radius:5px;padding:7px 5px;cursor:pointer;font-size:12px;font-weight:bold';
+      botao.onclick = () => {
+        if (_0x2b7552.length === 0) { _0x2786ff('Nenhuma ordem selecionada para alterar o backlog!', 'warning'); return; }
+        if (seletor.value === '__') { _0x2786ff('Escolha o novo backlog antes de aplicar.', 'warning'); return; }
+        const valor = seletor.value;
+        const rotulo = seletor.options[seletor.selectedIndex].textContent;
+        _0xc0586b(botao, bloco, (progresso) => _tfBacklogEmMassa(valor, rotulo, progresso));
+      };
+      bloco.append(titulo, seletor, botao);
+      return bloco;
     }
     async function _0x224161(_0x459c40) {
       if (new URLSearchParams(location.search).get('seccion') !== 'titan_trabajos_ordenes') {
