@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TitanSystem 🚀
 // @namespace    http://tampermonkey.net/
-// @version      8.13
+// @version      8.14
 // @description  Otimiza e automatiza o fluxo de trabalho de Ordens de Serviço no sistema Titan, desde a criação até o fechamento.
 // @author       PCM - OTAMERICA
 // @run-at       document-idle
@@ -5920,7 +5920,7 @@
       get idInterno() {
         return this._memo('id', () => {
           const link = this._ultima.querySelector('a[onclick]');
-          const m = /\(this,\s*'?(\d+)/.exec(this.tr.getAttribute('onclick') || '') || (link ? /id_reg=(\d+)/.exec(link.getAttribute('onclick') || '') : null);
+          const m = /\(this,\s*\x27?(\d+)/.exec(this.tr.getAttribute('onclick') || '') || (link ? /id_reg=(\d+)/.exec(link.getAttribute('onclick') || '') : null);
           return m ? m[1] : '';
         });
       }
@@ -6878,6 +6878,237 @@
       });
       _tfRegistrarCarga(secao);
     }
+    // ---- Substituir equipamento das programacoes do plano (v8.14) ----
+    // Dirige o formulario nativo da Programacao do Plano (titan_planes_programacion, op=m):
+    // troca so o Equipo (key__equipos__id e o texto key__equipos__id_result) e clica no Salve
+    // nativo. A programacao continua ativa; nada e desativado nem recriado.
+    // Seguranca: antes de gravar confere, no proprio formulario, que o id_reg, o plano e o
+    // equipamento atual sao os da linha lida na tela. Depois de gravar le a programacao de
+    // novo e so conta sucesso se o equipamento gravado for o novo.
+    function _tfIdDaLinhaProg(tr) {
+      const html = tr.outerHTML || '';
+      const m = /mostrar_acciones_disponibles\(this,\s*\x27?(\d+)/.exec(html) || /[?&;]id_reg=(\d+)/.exec(html);
+      return m ? m[1] : '';
+    }
+    function _tfLerProgramacoes() {
+      const dados = _tfLerListagem();
+      if (!dados || !dados.linhas.length) return [];
+      const iId = _tfIndiceDaColuna(dados, 'id');
+      const iPlano = _tfIndiceDaColuna(dados, 'plano');
+      const iTag = _tfIndiceDaColuna(dados, 'tag');
+      const iNome = _tfIndiceDaColuna(dados, 'nome');
+      if (iId < 0 || iTag < 0) return [];
+      return dados.linhas.filter((l) => l.tr.style.display !== 'none').map((l) => ({
+        idInterno: _tfIdDaLinhaProg(l.tr),
+        planoId: String(l.celulas[iId] || '').replace(/\s+/g, ' ').trim(),
+        plano: iPlano >= 0 ? String(l.celulas[iPlano] || '').replace(/\s+/g, ' ').trim() : '',
+        tag: String(l.celulas[iTag] || '').replace(/\s+/g, ' ').trim(),
+        nome: iNome >= 0 ? String(l.celulas[iNome] || '').replace(/\s+/g, ' ').trim() : '',
+      })).filter((p) => p.planoId && p.tag);
+    }
+    function _tfUrlProgramacao(idReg, sesid, n1, n2, inn) {
+      return '/albatros/admin.php?SESID=' + encodeURIComponent(sesid) + '&n1=' + n1 + '&n2=' + n2 + '&in=' + inn + '&seccion=titan_planes_programacion&op=m&id_reg=' + encodeURIComponent(idReg);
+    }
+    function _tfTrocarEquipamentoNoForm(prog, novo, sesid, n1, n2, inn) {
+      return new Promise((resolver, rejeitar) => {
+        const fr = document.createElement('iframe');
+        fr.style.display = 'none';
+        const limpar = () => { if (document.body.contains(fr)) document.body.removeChild(fr); };
+        const falhar = (msg) => { limpar(); rejeitar(new Error(msg)); };
+        const rotulo = 'programação ' + prog.idInterno + ' (' + prog.planoId + ')';
+        let n = 0;
+        const passo1 = setInterval(() => {
+          n++;
+          try {
+            const d = fr.contentDocument;
+            if (d && d.readyState === 'complete' && d.getElementById('formDatos')) {
+              clearInterval(passo1);
+              const f = d.getElementById('formDatos');
+              const idReg = f.elements.id_reg ? String(f.elements.id_reg.value) : '';
+              const secao = f.elements.seccion ? String(f.elements.seccion.value) : '';
+              const campoId = d.getElementById('key__equipos__id');
+              const campoTxt = d.getElementById('key__equipos__id_result');
+              const planoTxt = d.getElementById('key__planes_de_mantenimiento__id_result');
+              if (secao !== 'titan_planes_programacion' || idReg !== String(prog.idInterno) || !campoId || !campoTxt || !planoTxt) return falhar('o formulário aberto não é o da ' + rotulo + '. Nada foi alterado');
+              if (!String(planoTxt.value).trim().startsWith(prog.planoId)) return falhar('a ' + rotulo + ' pertence a outro plano (' + String(planoTxt.value).trim() + '). Nada foi alterado');
+              if (!String(campoTxt.value).trim().startsWith(prog.tag + '-')) return falhar('a ' + rotulo + ' não está mais no equipamento ' + prog.tag + ' (agora: ' + String(campoTxt.value).trim() + '). Nada foi alterado');
+              if (String(campoId.value) === String(novo.id)) { limpar(); return resolver('ja-estava'); }
+              campoId.value = novo.id;
+              campoTxt.value = novo.tag + '-' + novo.nome;
+              const alertas = [];
+              try { fr.contentWindow.alert = (m) => { alertas.push(String(m)); }; } catch (_e) { /* sem acesso ao iframe */ }
+              const validar = fr.contentWindow.required_fields_check;
+              if (typeof validar === 'function' && validar(f) === false) return falhar('a ' + rotulo + ' tem campo obrigatório em branco: o próprio TITAN não deixaria salvar');
+              const salvar = d.getElementById('bEnviar');
+              if (!salvar) return falhar('o formulário da ' + rotulo + ' não tem o botão Salve');
+              let k = 0;
+              const passo2 = setInterval(() => {
+                k++;
+                try {
+                  const d2 = fr.contentDocument;
+                  if (d2 && d2.readyState === 'complete' && !d2.getElementById('formDatos')) { clearInterval(passo2); limpar(); resolver('salvo'); }
+                  else if (alertas.length) { clearInterval(passo2); falhar('o TITAN recusou salvar a ' + rotulo + ': ' + alertas[0].replace(/\s+/g, ' ').trim()); }
+                  else if (k > 120) { clearInterval(passo2); falhar('timeout: o TITAN não respondeu ao salvar a ' + rotulo); }
+                } catch (e) { clearInterval(passo2); limpar(); rejeitar(e); }
+              }, 250);
+              salvar.click();
+            } else if (n > 150) {
+              clearInterval(passo1);
+              falhar('timeout: o formulário da ' + rotulo + ' não abriu');
+            }
+          } catch (e) { clearInterval(passo1); limpar(); rejeitar(e); }
+        }, 100);
+        fr.src = _tfUrlProgramacao(prog.idInterno, sesid, n1, n2, inn);
+        document.body.appendChild(fr);
+      });
+    }
+    async function _tfSubstituirEquipamentoProg(prog, novo, sesid, n1, n2, inn) {
+      const r = await _tfTrocarEquipamentoNoForm(prog, novo, sesid, n1, n2, inn);
+      if (r === 'ja-estava') return r;
+      const resp = await fetch(_tfUrlProgramacao(prog.idInterno, sesid, n1, n2, inn), { credentials: 'include' });
+      if (!resp.ok) throw new Error('não consegui reler a programação ' + prog.idInterno + ' (HTTP ' + resp.status + ')');
+      const doc = new DOMParser().parseFromString(new TextDecoder('windows-1252').decode(await resp.arrayBuffer()), 'text/html');
+      const gravado = doc.getElementById('key__equipos__id');
+      if (!gravado || String(gravado.value) !== String(novo.id)) throw new Error('o TITAN não gravou a troca da programação ' + prog.idInterno + ' (' + prog.planoId + '): o equipamento continua o antigo');
+      return 'salvo';
+    }
+    async function _tfSubstituirEmMassa(progs, novo, aoAndar) {
+      const url = new URLSearchParams(location.search);
+      if (url.get('seccion') !== 'titan_planes_programacion') {
+        _0x2786ff('Substituir equipamento é uma operação da Programação do Plano. Nada foi feito.', 'error', 6000);
+        throw new Error('Substituir equipamento fora da Programação do Plano.');
+      }
+      if (_0x5b5dcd) { _0x2786ff('Já existe um processamento em andamento.', 'warning'); return []; }
+      const sesid = url.get('SESID'), n1 = url.get('n1'), n2 = url.get('n2'), inn = url.get('in');
+      if (!sesid || !n1 || !n2 || !inn) throw new Error('Parâmetros de navegação não encontrados na URL.');
+      _0x5b5dcd = true;
+      const resultados = [];
+      let cursor = 0;
+      const trabalhador = async () => {
+        while (cursor < progs.length) {
+          if (!_0x5b5dcd) break;
+          const prog = progs[cursor++];
+          try {
+            const r = await _tfSubstituirEquipamentoProg(prog, novo, sesid, n1, n2, inn);
+            resultados.push({ prog, ok: true, r });
+          } catch (erro) {
+            console.error('Falha ao substituir equipamento da programação ' + prog.idInterno + ':', erro);
+            resultados.push({ prog, ok: false, erro: erro.message });
+          }
+          if (aoAndar) aoAndar(resultados[resultados.length - 1], resultados.length);
+        }
+      };
+      const pool = [];
+      for (let i = 0; i < Math.min(3, progs.length); i++) pool.push(trabalhador());
+      await Promise.all(pool);
+      _0x5b5dcd = false;
+      return resultados;
+    }
+    async function _tfPainelSubstituirEquipamento() {
+      if (_tfSecaoAtual() !== 'titan_planes_programacion') return;
+      const progs = _tfLerProgramacoes();
+      if (!progs.length) { _0x2786ff('Nenhuma programação na tela. Aplique o filtro da Programação do Plano primeiro.', 'warning'); return; }
+      if (progs.some((p) => !p.idInterno)) { _0x2786ff('Não consegui ler o identificador interno de todas as linhas. Nada foi feito.', 'error', 8000); return; }
+      let lista = _0x34e176;
+      if (!lista || !lista.length) {
+        _0x2786ff('Carregando a lista de equipamentos do TITAN...', 'info');
+        try { lista = await _0x3a1f53(); } catch (erro) { _0x2786ff('Não consegui carregar a lista de equipamentos: ' + erro.message, 'error', 8000); return; }
+      }
+      const chaves = new Set(progs.map((p) => p.planoId + '|' + p.tag));
+      let novo = null;
+      const marcados = new Set();
+      const motivoBloqueio = (p) => {
+        if (!novo) return '';
+        if (p.tag === novo.tag) return 'já está neste equipamento';
+        if (chaves.has(p.planoId + '|' + novo.tag)) return 'o plano já tem programação neste equipamento';
+        return '';
+      };
+      const botoes = [
+        { id: 'tf-sub-fechar', texto: 'Fechar', valor: false },
+        { id: 'tf-sub-executar', texto: 'Substituir (0)', cor: '#1f9d55', acao: async (_fechar, caixa) => {
+          const lote = progs.filter((p, i) => marcados.has(i) && !motivoBloqueio(p));
+          if (!novo) { _0x2786ff('Escolha o novo equipamento.', 'warning'); return; }
+          if (!lote.length) { _0x2786ff('Marque ao menos uma programação.', 'warning'); return; }
+          if (!confirm('Substituir o equipamento de ' + lote.length + ' programação(ões) por [' + novo.tag + '] ' + novo.nome + '?\n\nAs programações continuam ativas; só o equipamento muda.')) return;
+          const botao = caixa.querySelector('#tf-sub-executar');
+          botao.disabled = true;
+          botao.style.opacity = '0.5';
+          const total = lote.length;
+          const resultados = await _tfSubstituirEmMassa(lote, novo, (res, feitas) => {
+            const celula = document.getElementById('tf-sub-res-' + res.prog.idInterno);
+            if (celula) { celula.textContent = res.ok ? (res.r === 'ja-estava' ? 'já estava' : '✔ trocado') : '✖ ' + res.erro; celula.style.color = res.ok ? '#1f9d55' : '#c0392b'; }
+            botao.textContent = 'Substituindo ' + feitas + '/' + total;
+          });
+          const ok = resultados.filter((r) => r.ok).length;
+          const falhas = resultados.length - ok;
+          _0x2786ff('Concluído! ' + ok + ' programação(ões) trocada(s), ' + falhas + ' falharam.', falhas ? 'warning' : 'success', 8000);
+          botao.textContent = 'Recarregar a lista';
+          botao.disabled = false;
+          botao.style.opacity = '1';
+          botao.onclick = () => location.reload();
+        } },
+      ];
+      _tfModal('Substituir equipamento das programações', '<div id="tf-sub-corpo"></div>', botoes);
+      const corpo = document.getElementById('tf-sub-corpo');
+      corpo.innerHTML = '<p style="margin:0 0 8px">Troca o equipamento das programações marcadas <b>sem desativá-las</b>: o TITAN grava o novo equipamento na própria programação.</p>'
+        + '<div style="margin-bottom:8px"><b>1. Novo equipamento</b><input id="tf-sub-busca" type="text" autocomplete="off" placeholder="Buscar por TAG ou nome (várias palavras, vírgula = alternativas)..." style="width:100%;box-sizing:border-box;padding:6px;margin-top:4px;border:1px solid #cfd8e3;border-radius:6px">'
+        + '<div id="tf-sub-res" style="max-height:170px;overflow:auto;border:1px solid #cfd8e3;border-radius:6px;display:none;margin-top:2px"></div>'
+        + '<div id="tf-sub-novo" style="display:none;margin-top:4px;background:#e8f0fe;border-radius:6px;padding:4px 8px"></div></div>'
+        + '<div style="margin-bottom:4px"><b>2. Programações da tela (' + progs.length + ')</b> '
+        + '<label style="margin-left:8px"><input id="tf-sub-todas" type="checkbox"> marcar todas</label> '
+        + '<select id="tf-sub-porequip" style="margin-left:8px;font-size:12px"><option value="">marcar as do equipamento atual…</option></select></div>'
+        + '<div style="max-height:300px;overflow:auto;border:1px solid #cfd8e3;border-radius:6px"><table id="tf-sub-tabela" style="width:100%;border-collapse:collapse;font-size:12px"></table></div>';
+      const tabela = corpo.querySelector('#tf-sub-tabela');
+      const botaoExec = document.getElementById('tf-sub-executar');
+      const atualizarBotao = () => { botaoExec.textContent = 'Substituir (' + progs.filter((p, i) => marcados.has(i) && !motivoBloqueio(p)).length + ')'; };
+      const desenhar = () => {
+        tabela.innerHTML = '';
+        progs.forEach((p, i) => {
+          const tr = document.createElement('tr');
+          tr.style.borderBottom = '1px solid #eef2f8';
+          const bloqueio = motivoBloqueio(p);
+          if (bloqueio) marcados.delete(i);
+          const td0 = document.createElement('td');
+          const cx = document.createElement('input');
+          cx.type = 'checkbox'; cx.checked = marcados.has(i); cx.disabled = !!bloqueio; cx.className = 'tf-sub-cx';
+          cx.onchange = () => { if (cx.checked) marcados.add(i); else marcados.delete(i); atualizarBotao(); };
+          td0.appendChild(cx);
+          const td = (txt, st) => { const c = document.createElement('td'); c.style.cssText = 'padding:3px 6px;' + (st || ''); c.textContent = txt; return c; };
+          const res = td(bloqueio, 'color:#888');
+          res.id = 'tf-sub-res-' + p.idInterno;
+          tr.append(td0, td(p.planoId, 'white-space:nowrap'), td(p.plano), td(p.tag, 'white-space:nowrap'), td(p.nome), res);
+          tabela.appendChild(tr);
+        });
+        atualizarBotao();
+      };
+      const contagem = new Map();
+      progs.forEach((p) => contagem.set(p.tag, (contagem.get(p.tag) || 0) + 1));
+      const sel = corpo.querySelector('#tf-sub-porequip');
+      contagem.forEach((n, tag) => { const o = document.createElement('option'); o.value = tag; o.textContent = tag + ' (' + n + ')'; sel.appendChild(o); });
+      sel.onchange = () => { if (!sel.value) return; progs.forEach((p, i) => { if (p.tag === sel.value && !motivoBloqueio(p)) marcados.add(i); }); desenhar(); sel.value = ''; };
+      corpo.querySelector('#tf-sub-todas').onchange = (ev) => { progs.forEach((p, i) => { if (ev.target.checked && !motivoBloqueio(p)) marcados.add(i); else marcados.delete(i); }); desenhar(); };
+      const busca = corpo.querySelector('#tf-sub-busca');
+      const resultadosBusca = corpo.querySelector('#tf-sub-res');
+      const chip = corpo.querySelector('#tf-sub-novo');
+      busca.addEventListener('input', () => {
+        resultadosBusca.innerHTML = '';
+        if (busca.value.trim().length < 2) { resultadosBusca.style.display = 'none'; return; }
+        const achados = _tfBuscarEquipamentos(lista, busca.value, null);
+        const mostrados = achados.slice(0, 200);
+        if (!achados.length) { const d = document.createElement('div'); d.style.cssText = 'padding:6px;color:#888'; d.textContent = 'Nenhum equipamento encontrado.'; resultadosBusca.appendChild(d); }
+        mostrados.forEach((eq) => {
+          const d = document.createElement('div');
+          d.className = 'tf-sub-opcao';
+          d.style.cssText = 'padding:4px 8px;cursor:pointer';
+          d.textContent = '[' + eq.tag + '] ' + eq.nome;
+          d.onclick = () => { novo = eq; chip.style.display = 'block'; chip.textContent = 'Novo equipamento: [' + eq.tag + '] ' + eq.nome; resultadosBusca.style.display = 'none'; busca.value = ''; desenhar(); };
+          resultadosBusca.appendChild(d);
+        });
+        if (achados.length > mostrados.length) { const d = document.createElement('div'); d.style.cssText = 'padding:4px 8px;color:#888'; d.textContent = 'Mostrando ' + mostrados.length + ' de ' + achados.length + '. Refine a busca.'; resultadosBusca.appendChild(d); }
+        resultadosBusca.style.display = 'block';
+      });
+      desenhar();
+    }
     function _tfInstalarFerramentasDeListagem() {
       try {
         const secao = _tfSecaoAtual();
@@ -6893,6 +7124,7 @@
           if (resultadoTabela && resultadoTabela.getElementsByTagName('tr').length > 3000) setTimeout(() => _tfAplicarCores(coresLigadas), 150);
           else _tfAplicarCores(coresLigadas);
         }
+        if (secao === 'titan_planes_programacion') _tfBotaoFlutuante('tf-btn-substituir-equip', '🔁 Substituir equipamento', 'Troca o equipamento das programações da tela sem desativá-las', 92, _tfPainelSubstituirEquipamento);
         if (secao === 'titan_planes_de_mantenimiento') _tfBotaoFlutuante('tf-btn-auditar-planos', '🔍 Conferir planos', 'Aponta planos com duração divergente, sem tarefas ou HHT inconsistente', 92, _tfAuditarPlanos);
         if (secao === 'titan_trabajos_ordenes' || secao === 'titan_trabajos_pedidos') {
           _tfBotaoFlutuante('tf-btn-carga', '📊 Carga', 'Contagens por status, oficina, tipo, prioridade e idade das linhas visíveis', 146, _tfPainelDeCarga);
