@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TitanSystem 🚀
 // @namespace    http://tampermonkey.net/
-// @version      8.12
+// @version      8.13
 // @description  Otimiza e automatiza o fluxo de trabalho de Ordens de Serviço no sistema Titan, desde a criação até o fechamento.
 // @author       PCM - OTAMERICA
 // @run-at       document-idle
@@ -8039,28 +8039,30 @@ _0x5b2119['click']();
     function _tfBlocoBacklog() {
       const bloco = document.createElement('div');
       bloco.id = 'tf-backlog-bloco';
-      bloco.style.cssText = 'margin:8px 0;padding:8px;border:1px solid #cfd8e3;border-radius:8px;background:#fff';
+      bloco.style.cssText = 'margin:4px 0 6px;display:flex;align-items:center;gap:6px';
       const titulo = document.createElement('div');
-      titulo.style.cssText = 'font-weight:600;font-size:13px;margin-bottom:5px;color:#1f2a44';
-      titulo.textContent = 'Backlog (Estado de planificação) — só Ordens Abertas';
+      titulo.style.cssText = 'font-size:11px;color:#6c757d;white-space:nowrap';
+      titulo.title = 'Estado de planificação. O TITAN só permite alterar em Ordens Abertas.';
+      titulo.textContent = 'Backlog:';
       const seletor = document.createElement('select');
       seletor.id = 'tf-backlog-valor';
-      seletor.style.cssText = 'width:100%;padding:5px;margin-bottom:6px;border:1px solid #cfd8e3;border-radius:6px;font-size:12px';
+      seletor.style.cssText = 'flex:1;min-width:0;padding:2px 4px;border:1px solid #cfd8e3;border-radius:6px;font-size:11px;background:#fff';
       const escolha = document.createElement('option');
       escolha.value = '__';
-      escolha.textContent = '— escolha o novo backlog —';
+      escolha.textContent = '— escolher —';
       seletor.appendChild(escolha);
       _tfOpcoesBacklog().forEach((o) => { const op = document.createElement('option'); op.value = o.valor; op.textContent = o.texto; seletor.appendChild(op); });
       const vazio = document.createElement('option');
       vazio.value = '';
-      vazio.textContent = '(sem backlog — limpar)';
+      vazio.textContent = '(limpar backlog)';
       seletor.appendChild(vazio);
       const botao = document.createElement('button');
       botao.id = 'tf-btn-backlog';
       botao.type = 'button';
       botao.className = 'titanflow-action-btn';
-      botao.innerHTML = '<span class="btn-text">Alterar Backlog em Massa</span><span class="btn-progress-fill"></span>';
-      botao.style.cssText = 'width:100%;background-color:#6f42c1;color:#fff;border:none;border-radius:5px;padding:7px 5px;cursor:pointer;font-size:12px;font-weight:bold';
+      botao.innerHTML = '<span class="btn-text">Alterar Backlog</span><span class="btn-progress-fill"></span>';
+      botao.title = 'Aplica o backlog escolhido às ordens selecionadas';
+      botao.style.cssText = 'flex:none;background-color:#eef2f8;color:#1f2a44;border:1px solid #cfd8e3;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:11px;font-weight:600;width:auto';
       botao.onclick = () => {
         if (_0x2b7552.length === 0) { _0x2786ff('Nenhuma ordem selecionada para alterar o backlog!', 'warning'); return; }
         if (seletor.value === '__') { _0x2786ff('Escolha o novo backlog antes de aplicar.', 'warning'); return; }
