@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TitanSystem 🚀
 // @namespace    http://tampermonkey.net/
-// @version      8.15
+// @version      8.16
 // @description  Otimiza e automatiza o fluxo de trabalho de Ordens de Serviço no sistema Titan, desde a criação até o fechamento.
 // @author       PCM - OTAMERICA
 // @run-at       document-idle
@@ -207,6 +207,8 @@
       '#painel-selecao-ordens .tf-principal{min-height:0;overflow:hidden}',
       '#painel-selecao-ordens #conteudo-abas{flex:1 1 auto!important;min-height:0!important;max-height:none!important;overflow-y:auto!important;overflow-x:hidden!important;scrollbar-width:thin}',
       '#painel-selecao-ordens .tf-principal>div:first-child{flex:none}',
+      '#painel-selecao-ordens:not(.tf-painel){visibility:hidden;animation:tf-revela 0s linear 2s forwards}',
+      '@keyframes tf-revela{to{visibility:visible}}',
       '#painel-planejamento,#painel-equipamentos{top:var(--tf-topo,54px)!important;max-height:calc(100vh - var(--tf-topo,54px) - 8px)!important;left:8px!important}',
       '#painel-login-titan{top:var(--tf-topo,54px)!important;left:8px!important}',
       'html:before{content:"";position:fixed;top:0;left:0;right:0;height:46px;background:#fff;border-bottom:1px solid var(--tf-borda);box-shadow:0 2px 10px rgba(31,42,68,.08);z-index:9990}',
@@ -553,11 +555,13 @@
     atualizar();
   })();
   (function _tfAguardarPainel() {
-    let tentativas = 0;
-    const t = setInterval(() => {
-      tentativas++;
-      if (_tfReformatarPainel(document.getElementById('painel-selecao-ordens')) || tentativas > 150) clearInterval(t);
-    }, 100);
+    // Fica sempre de olho: o painel de selecao tambem nasce depois do login sem recarregar a pagina
+    // (sair e entrar de novo), e antes disso ele ficava sem o visual novo ate atualizar a pagina.
+    setInterval(() => { _tfReformatarPainel(document.getElementById('painel-selecao-ordens')); }, 300);
+    try {
+      const obs = new MutationObserver(() => { const p = document.getElementById('painel-selecao-ordens'); if (!p) return; if (p.classList.contains('tf-painel') || _tfReformatarPainel(p)) obs.disconnect(); });
+      obs.observe(document.documentElement, { childList: true, subtree: true });
+    } catch (_e) { /* sem MutationObserver: fica o laco acima */ }
   })();
 
   function _0x8dd5d2() {
@@ -1036,15 +1040,85 @@
         return '✔ Sincronizado com o TITAN em ' + dois(d.getDate()) + '/' + dois(d.getMonth() + 1) + ' ' + dois(d.getHours()) + ':' + dois(d.getMinutes()) + ' · ' + r.tecnicos + ' técnicos · ' + r.empresas + ' empresas';
       } catch (_e) { return ''; }
     }
+    // Tecnicos ativos direto da lista Configuracao > Pessoal: a coluna Ativo tem o icone verde e o id
+    // interno sai de mostrar_acciones_disponibles(this, id, ...). Mesmos ids e mesmos nomes da tabela
+    // da ordem (table_source_personas). Nao precisa abrir ordem nenhuma.
+    function _tfLerTecnicosAtivosDoPessoal(doc) {
+      const lista = [];
+      const vistos = new Set();
+      doc.querySelectorAll('#resultado table tr').forEach((tr) => {
+        const m = /mostrar_acciones_disponibles\(this,\s*\x27?(\d+)\x27?/.exec(tr.getAttribute('onclick') || '');
+        if (!m) return;
+        const celulas = tr.querySelectorAll('td');
+        if (celulas.length < 3) return;
+        if (!/tilde_verde/i.test(celulas[2].innerHTML)) return;
+        const sobrenome = celulas[0].textContent.trim();
+        const nome = celulas[1].textContent.trim();
+        if (!nome && !sobrenome) return;
+        if (vistos.has(m[1])) return;
+        vistos.add(m[1]);
+        lista.push({ id: m[1], nome: (nome + ' ' + sobrenome).trim() });
+      });
+      return lista;
+    }
+    async function _tfBuscarTecnicosAtivos() {
+      window._tfMotivoTecnicos = '';
+      try {
+        const sesid = (location.href.match(/SESID=([^&]*)/) || [])[1];
+        if (!sesid) { window._tfMotivoTecnicos = 'sem SESID na URL'; return null; }
+        // mesmo envio do botao Mostrar tudo da tela Pessoal (so leitura): a lista completa vem na resposta e o ativo sai do icone
+        const url = '/albatros/admin.php?SESID=' + sesid + '&n1=200&n2=260&in=100&seccion=titan_personal';
+        const corpo = new URLSearchParams({ apellido: '', nombre: '', bMostrarTodo: 'Mostrar tudo' }).toString();
+        const resp = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: corpo });
+        if (!resp.ok) { window._tfMotivoTecnicos = 'HTTP ' + resp.status; return null; }
+        const doc = new DOMParser().parseFromString(new TextDecoder('windows-1252').decode(await resp.arrayBuffer()), 'text/html');
+        const lista = _tfLerTecnicosAtivosDoPessoal(doc);
+        if (!lista.length) {
+          const linhas = doc.querySelectorAll('#resultado table tr').length;
+          window._tfMotivoTecnicos = doc.getElementById('resultado') ? 'a lista veio com ' + linhas + ' linhas e nenhuma ativa' : 'a resposta não tem a lista (#resultado)';
+          return null;
+        }
+        return lista;
+      } catch (erro) {
+        window._tfMotivoTecnicos = String(erro && erro.message || erro);
+        console.error('Falha ao ler os técnicos ativos da lista Pessoal:', erro);
+        return null;
+      }
+    }
+    function _tfGravarTecnicos(lista, origem) {
+      localStorage.setItem('titan_tecnicos_cache', JSON.stringify(lista));
+      localStorage.setItem('titan_tecnicos_origem', origem);
+      try { localStorage.setItem('titan_tecnicos_em', String(Date.now())); } catch (_e) { /* sem armazenamento */ }
+    }
     // Versoes 8.5 a 8.7 gravaram aqui a lista do filtro (todas as pessoas, ate as inativas). Esse cache
     // nao tem a marca de origem da tabela e e descartado: o painel pede para atualizar a partir de uma ordem.
     try {
-      if (localStorage.getItem('titan_recursos_sync') && localStorage.getItem('titan_tecnicos_origem') !== 'tabela') {
+      if (localStorage.getItem('titan_recursos_sync') && !['tabela', 'pessoal'].includes(localStorage.getItem('titan_tecnicos_origem'))) {
         localStorage.removeItem('titan_tecnicos_cache');
         localStorage.setItem('titan_tecnicos_origem', 'descartado');
       }
     } catch (_e) { /* sem armazenamento */ }
     _tfSincronizarRecursos();
+    // Sem cache valido (ou com mais de 12 h), le os tecnicos ativos da lista Pessoal em segundo plano.
+    if (window.top === window) {
+      let precisa = true;
+      try {
+        const emCache = JSON.parse(localStorage.getItem('titan_tecnicos_cache') || '[]').length > 0;
+        const origemOk = ['tabela', 'pessoal'].includes(localStorage.getItem('titan_tecnicos_origem'));
+        const idade = Date.now() - Number(localStorage.getItem('titan_tecnicos_em') || 0);
+        precisa = !(emCache && origemOk && idade < 12 * 3600 * 1000);
+      } catch (_e) { /* sem armazenamento */ }
+      if (precisa) {
+        _tfBuscarTecnicosAtivos().then((lista) => {
+          if (!lista) return;
+          _tfGravarTecnicos(lista, 'pessoal');
+          _tfSincronizarRecursos();
+          if (window._tfRenderizarRecursos) window._tfRenderizarRecursos();
+          const estado = document.getElementById('tf-recursos-status');
+          if (estado) estado.textContent = _tfTextoDaSincronia();
+        });
+      }
+    }
 
     var _0x3c3cfc = JSON.parse(localStorage.getItem('titan_tecnicos_cache') || '[]');
 
@@ -1087,8 +1161,20 @@
         const btn = document.getElementById('btn-update-tecnicos');
         // empresas vem do filtro; tecnicos so da tabela da ordem (so os ativos)
         _tfSincronizarRecursos();
+        if (btn) { btn.innerHTML = '⏳ Lendo técnicos...'; btn.disabled = true; }
+        const doPessoal = await _tfBuscarTecnicosAtivos();
+        if (btn) { btn.innerHTML = '🔄 Atualizar Listas'; btn.disabled = false; }
+        if (doPessoal) {
+            _tfGravarTecnicos(doPessoal, 'pessoal');
+            _tfSincronizarRecursos();
+            _0x2786ff('Técnicos ativos atualizados: ' + doPessoal.length + '.', 'success', 4000);
+            const estado = document.getElementById('tf-recursos-status');
+            if (estado) estado.textContent = _tfTextoDaSincronia();
+            if (window._tfRenderizarRecursos) window._tfRenderizarRecursos();
+            return;
+        }
         if (!encontrarTabelaEmIframes(window, 'table_source_personas')) {
-            _0x2786ff('Para ler só os técnicos ATIVOS, abra uma ordem na janela de adicionar recurso e clique em Atualizar Listas. Empresas já foram sincronizadas.', 'warning', 6000);
+            _0x2786ff('Não consegui ler a lista Pessoal (' + (window._tfMotivoTecnicos || 'sem resposta') + '). Para ler só os técnicos ATIVOS, abra uma ordem na janela de adicionar recurso e clique em Atualizar Listas. Empresas já foram sincronizadas.', 'warning', 6000);
             const estado = document.getElementById('tf-recursos-status');
             if (estado) estado.textContent = _tfTextoDaSincronia();
             if (window._tfRenderizarRecursos) window._tfRenderizarRecursos();
@@ -1123,8 +1209,7 @@
                 });
 
                 if (novaLista.length > 0) {
-                    localStorage.setItem('titan_tecnicos_cache', JSON.stringify(novaLista));
-                    localStorage.setItem('titan_tecnicos_origem', 'tabela');
+                    _tfGravarTecnicos(novaLista, 'tabela');
                 }
             }
 
@@ -6792,15 +6877,19 @@
         if (nav && nav.type !== 'navigate') return false;
         const aplicou = Number(sessionStorage.getItem('tf_aplicou') || 0);
         if (aplicou && Date.now() - aplicou < 120000) { sessionStorage.removeItem('tf_aplicou'); return false; }
-        if (sessionStorage.getItem('tf_limpou') === location.href) return false;
+        // protecao contra repeticao: so vale para a mesma URL nos ultimos segundos; uma nova entrada pelo menu limpa de novo
+        const [hrefLimpo, quandoLimpo] = String(sessionStorage.getItem('tf_limpou') || '').split('|');
+        if (hrefLimpo === location.href && Date.now() - Number(quandoLimpo || 0) < 15000) return false;
         const status = form.elements.estado_id ? form.elements.estado_id.value : '';
         const desde = form.elements.fecha_desde && !form.elements.fecha_desde.disabled ? form.elements.fecha_desde.value.trim() : '';
         const padrao = desde === '' || desde === '01/01/2020';
-        if (status === '' && padrao) return false;
+        // lista ja carregada na entrada (filtro guardado na sessao do TITAN, de qualquer campo) tambem conta
+        const listaCarregada = !!document.getElementById('registros_cantidad') || document.querySelectorAll('#resultado table tr').length > 0;
+        if (status === '' && padrao && !listaCarregada) return false;
         const botao = form.elements.bRestaurar;
         const m = botao && /location\.href\s*=\s*'([^']+)'/.exec(botao.getAttribute('onclick') || '');
         if (!m) return false;
-        sessionStorage.setItem('tf_limpou', location.href);
+        sessionStorage.setItem('tf_limpou', location.href + '|' + Date.now());
         location.replace(new URL(m[1].replace(/&amp;/g, '&'), location.href).href);
         return true;
       } catch (_e) { return false; }
