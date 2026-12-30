@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TitanSystem 🚀
 // @namespace    http://tampermonkey.net/
-// @version      8.16
+// @version      8.17
 // @description  Otimiza e automatiza o fluxo de trabalho de Ordens de Serviço no sistema Titan, desde a criação até o fechamento.
 // @author       PCM - OTAMERICA
 // @run-at       document-idle
@@ -5757,6 +5757,9 @@
         fr.src = '/albatros/admin.php?SESID=' + _0x2012f5() + '&n1=200&n2=202&in=20&seccion=titan_trabajos_pedidos&show=accion&action=emitir_ot&id_reg=' + pedidoId;
       });
     }
+    function _tfParalelismoFluxo() {
+      return 5;
+    }
     function _tfEtapasFluxo() {
       return [
         { id: 'criar', nome: 'Criar Pedido' },
@@ -5785,7 +5788,7 @@
         throw new Error('Fluxo completo fora da tela de Pedidos.');
       }
       if (ultima < 0) throw new Error('Etapa final desconhecida: ' + ate);
-      if (!itens.length || itens.length > 3) throw new Error('O Fluxo completo roda de 1 a 3 itens por vez.');
+      if (!itens.length) throw new Error('Nenhum item para o Fluxo completo.');
       if (ultima >= 2 && !(_0x2db1a3.tecnicos || []).some((t) => t && String(t).trim())) throw new Error('Nenhum técnico configurado para Mão de obra (configure na tela de Ordens).');
       if (ultima >= 5 && !calificacao) throw new Error('Escolha a Calificación para fechar.');
       if (_0x5b5dcd) throw new Error('Já existe um processamento em andamento.');
@@ -5799,14 +5802,27 @@
         let idAntes = null;
         const primeiro = await _tfPrimeiroPedidoDaLista();
         idAntes = primeiro ? primeiro.id : '0';
-        for (let i = 0; i < itens.length; i++) {
+        // Criar Pedido e identificado pela 1a linha da lista: so uma criacao por vez.
+        // As demais etapas de cada item rodam em ate 5 itens em paralelo.
+        let travaCriar = Promise.resolve();
+        const criarSozinho = (it) => {
+          const vez = travaCriar.then(async () => {
+            const id = await _tfCriarPedidoIdentificado(it, idAntes);
+            idAntes = id;
+            return id;
+          });
+          travaCriar = vez.catch(() => {});
+          return vez;
+        };
+        let proximo = 0;
+        const processar = async (i) => {
           const it = itens[i], r = resultado[i];
           for (let e = 0; e <= ultima; e++) {
             if (!_0x5b5dcd) { interrompido = true; break; }
             const etapa = etapas[e].id;
             aoMudar && aoMudar(i, etapa, 'andamento', r);
             try {
-              if (etapa === 'criar') { r.pedido = await _tfCriarPedidoIdentificado(it, idAntes); idAntes = r.pedido; }
+              if (etapa === 'criar') r.pedido = await criarSozinho(it);
               else if (etapa === 'emitir') r.ordem = await _tfEmitirCapturandoOrdem(r.pedido, dadosEmissao);
               else if (etapa === 'maodeobra') await _0x5a90c8(r.ordem, sesid);
               else if (etapa === 'ativar') await _0x1ca2cd(r.ordem, sesid, '200', '202', '30', _tfHoje());
@@ -5818,11 +5834,16 @@
               r.erro = (err && err.message) || String(err);
               r.etapaErro = etapa;
               aoMudar && aoMudar(i, etapa, 'erro', r);
+              console.error('Falha no Fluxo completo (' + etapas[e].nome + ') do item ' + (i + 1) + ':', err);
               break;
             }
           }
-          if (interrompido) break;
-        }
+        };
+        const trabalhador = async () => {
+          while (_0x5b5dcd && proximo < itens.length) await processar(proximo++);
+          if (!_0x5b5dcd) interrompido = true;
+        };
+        await Promise.all(Array.from({ length: Math.min(_tfParalelismoFluxo(), itens.length) }, trabalhador));
       } finally {
         _0x5b5dcd = false;
       }
@@ -5864,14 +5885,13 @@
         if (!b.taller || !b.tipoTrabalho || !proposito) { erros.push('Item ' + n + ': falta oficina, tipo ou propósito.'); return; }
         itens.push({ equipamentoId: eq.id, tag: eq.tag, nome: eq.nome, descricao, taller: String(b.taller), tipoTrabalho: String(b.tipoTrabalho), proposito });
       });
-      if (itens.length > 3) erros.push('São ' + itens.length + ' itens: nesta versão o Fluxo completo roda no máximo 3 por vez.');
       return { itens, erros };
     }
     function _tfAbrirFluxo() {
       const etapas = _tfEtapasFluxo();
       const tecnicos = (_0x2db1a3.tecnicos || []).filter((t) => t && String(t).trim()).length;
       const exec = _tfDadosExecucaoSalvos();
-      const html = '<p style="margin:0 0 6px 0">Cole a <b>planilha</b> (com cabeçalho) ou o <b>JSON da OS MARINE</b>. Máximo de <b>3 itens</b> por rodada. Cada item roda em série; se uma etapa falhar, aquele item para ali.</p>'
+      const html = '<p style="margin:0 0 6px 0">Cole a <b>planilha</b> (com cabeçalho) ou o <b>JSON da OS MARINE</b>. Sem limite de itens. Os Pedidos são criados um de cada vez; as demais etapas rodam até ' + _tfParalelismoFluxo() + ' itens em paralelo. Se uma etapa falhar, aquele item para ali e os outros seguem.</p>'
         + '<textarea id="tf-fluxo-texto" style="width:100%;height:110px;box-sizing:border-box;font-family:monospace;font-size:12px"></textarea>'
         + '<div style="display:flex;gap:12px;flex-wrap:wrap;margin:8px 0">'
         + '<label>Ir até: <select id="tf-fluxo-ate">' + etapas.map((e) => '<option value="' + e.id + '"' + (e.id === 'ativar' ? ' selected' : '') + '>' + e.nome + '</option>').join('') + '</select></label>'
